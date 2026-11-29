@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Watch</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #0f0f0f; color: #f1f1f1; font: 14px -apple-system, "SF Pro Text", Helvetica, sans-serif; height: 100vh; overflow: hidden; }
+  header { height: 56px; display: flex; align-items: center; gap: 18px; padding: 0 24px; }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: -0.5px; } .logo b { background: #e5e5e5; color: #0f0f0f; padding: 1px 6px; border-radius: 6px; margin-right: 4px; }
+  .search { flex: 1; max-width: 560px; margin: 0 auto; height: 38px; border: 1px solid #303030; border-radius: 20px; padding: 0 18px; display: flex; align-items: center; color: #888; background: #121212; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#f97316,#db2777); }
+  main { display: flex; gap: 24px; padding: 8px 24px 0; }
+  .player { flex: 1; }
+  video { width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 12px; display: block; object-fit: cover; }
+  .bar { height: 4px; background: #3a3a3a; border-radius: 2px; margin: -18px 14px 0; position: relative; } .bar i { position: absolute; inset: 0 62% 0 0; background: #e11d48; border-radius: 2px; }
+  h1 { font-size: 20px; margin: 22px 0 8px; } .meta { color: #aaa; }
+  .chan { display: flex; align-items: center; gap: 12px; margin-top: 14px; } .chan .avatar { width: 40px; height: 40px; background: linear-gradient(135deg,#22c55e,#0ea5e9); }
+  .sub { margin-left: 16px; background: #f1f1f1; color: #0f0f0f; padding: 9px 16px; border-radius: 18px; font-weight: 600; }
+  aside { width: 400px; } .rec { display: flex; gap: 10px; margin-bottom: 12px; } .thumb { width: 168px; height: 94px; border-radius: 8px; flex-shrink: 0; }
+  .rec b { display: block; font-size: 14px; margin-bottom: 4px; } .rec span { color: #aaa; font-size: 12px; }
+</style></head>
+<body>
+<header><div class="logo"><b>▶</b>Watch</div><div class="search">Search</div><div class="avatar"></div></header>
+<main>
+  <div class="player">
+    <video src="bbb.mp4" autoplay muted loop playsinline></video>
+    <div class="bar"><i></i></div>
+    <h1>Big Buck Bunny — Blender Open Movie</h1>
+    <div class="meta">Blender Foundation · CC BY 3.0 · peach.blender.org</div>
+    <div class="chan"><div class="avatar"></div><div><b>Open Movies</b><div class="meta">2.1M subscribers</div></div><div class="sub">Subscribe</div></div>
+  </div>
+  <aside>
+    <div class="rec"><div class="thumb" style="background:linear-gradient(135deg,#1e3a8a,#0ea5e9)"></div><div><b>Sintel — the dragon's tale</b><span>Open Movies · 4.8M views</span></div></div>
+    <div class="rec"><div class="thumb" style="background:linear-gradient(135deg,#7c2d12,#f59e0b)"></div><div><b>Tears of Steel (4K)</b><span>Open Movies · 2.2M views</span></div></div>
+    <div class="rec"><div class="thumb" style="background:linear-gradient(135deg,#14532d,#84cc16)"></div><div><b>Elephants Dream</b><span>Open Movies · 1.1M views</span></div></div>
+    <div class="rec"><div class="thumb" style="background:linear-gradient(135deg,#581c87,#ec4899)"></div><div><b>Spring — Blender Studio</b><span>Open Movies · 3.4M views</span></div></div>
+    <div class="rec"><div class="thumb" style="background:linear-gradient(135deg,#0f172a,#64748b)"></div><div><b>Cosmos Laundromat</b><span>Open Movies · 900K views</span></div></div>
+  </aside>
+</main>
+</body></html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mail</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #f6f7f9; color: #1f2328; font: 14px -apple-system, "SF Pro Text", Helvetica, sans-serif; height: 100vh; overflow: hidden; display: flex; }
+  nav { width: 220px; background: #eceef2; padding: 22px 14px; } nav .compose { background: #1f2328; color: #fff; padding: 12px 16px; border-radius: 12px; font-weight: 600; margin-bottom: 22px; }
+  nav div.i { padding: 9px 12px; border-radius: 8px; display: flex; justify-content: space-between; color: #444; } nav div.on { background: #dfe3ea; font-weight: 600; color: #111; }
+  .list { width: 400px; background: #fff; border-right: 1px solid #e3e5e9; overflow: hidden; }
+  .list h2 { font-size: 22px; padding: 22px 20px 12px; }
+  .m { padding: 14px 20px; border-bottom: 1px solid #f0f1f3; } .m.on { background: #fff1f2; border-left: 3px solid #e11d48; padding-left: 17px; }
+  .m b { display: flex; justify-content: space-between; font-size: 14px; } .m b span { color: #888; font-weight: 400; font-size: 12px; }
+  .m .s { font-weight: 600; margin: 3px 0; font-size: 13px; } .m .p { color: #777; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .read { flex: 1; padding: 34px 48px; background: #fff; }
+  .read h1 { font-size: 26px; margin-bottom: 16px; } .from { display: flex; gap: 12px; align-items: center; margin-bottom: 26px; }
+  .av { width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg,#f97316,#e11d48); }
+  .body p { line-height: 1.65; margin-bottom: 14px; font-size: 15px; color: #2b2f36; max-width: 640px; }
+  .att { display: inline-flex; gap: 10px; align-items: center; border: 1px solid #e3e5e9; border-radius: 10px; padding: 10px 14px; margin-top: 8px; }
+  .reply { margin-top: 26px; border: 1px solid #e3e5e9; border-radius: 12px; padding: 16px; color: #999; max-width: 640px; height: 110px; }
+</style></head>
+<body>
+<nav><div class="compose">✎ Compose</div>
+  <div class="i on">Inbox <span>12</span></div><div class="i">Starred</div><div class="i">Sent</div><div class="i">Drafts <span>2</span></div><div class="i">Archive</div></nav>
+<div class="list"><h2>Inbox</h2>
+  <div class="m on"><b>Priya Nair <span>9:42</span></b><div class="s">Q3 report — when can we expect it?</div><div class="p">Hi! The board meeting moved to Monday, so we'd love…</div></div>
+  <div class="m"><b>Design Weekly <span>9:10</span></b><div class="s">10 interfaces that feel like magic</div><div class="p">This week: floating assistants, glass UI and…</div></div>
+  <div class="m"><b>Alex Chen <span>Yesterday</span></b><div class="s">Re: lunch on Thursday?</div><div class="p">Works for me — the ramen place again?</div></div>
+  <div class="m"><b>Calendar <span>Yesterday</span></b><div class="s">Reminder: product review at 3 pm</div><div class="p">Room 4B · 45 minutes</div></div>
+  <div class="m"><b>Sam Ortiz <span>Tue</span></b><div class="s">Invoice #2041</div><div class="p">Attached is the invoice for October…</div></div>
+  <div class="m"><b>Travel Desk <span>Mon</span></b><div class="s">Your trip to Tokyo is confirmed</div><div class="p">Flight NH 7 departs at 11:05…</div></div>
+</div>
+<div class="read">
+  <h1>Q3 report — when can we expect it?</h1>
+  <div class="from"><div class="av"></div><div><b>Priya Nair</b><div style="color:#888">to me · 9:42</div></div></div>
+  <div class="body">
+    <p>Hi!</p>
+    <p>The board meeting moved to Monday, so we'd love to have the Q3 report a little earlier than planned. Could you let me know when you expect to send it?</p>
+    <p>If anything is blocking you, tell me and I'll help sort it out.</p>
+    <p>Thanks,<br>Priya</p>
+    <div class="att">📎 Q3-template.xlsx</div>
+  </div>
+  <div class="reply">Reply…</div>
+</div>
+</body></html>

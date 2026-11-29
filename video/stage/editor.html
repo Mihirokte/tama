@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Editor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #0d0d10; color: #d4d4d8; font: 13px "SF Mono", Menlo, monospace; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  .tabs { height: 38px; background: #141418; display: flex; align-items: end; padding-left: 230px; } .tab { padding: 10px 18px; color: #888; } .tab.on { background: #0d0d10; color: #eee; border-top: 2px solid #e11d48; }
+  .wrap { flex: 1; display: flex; } .tree { width: 230px; background: #111114; padding: 14px; color: #9a9aa3; line-height: 2; margin-top: -38px; padding-top: 52px; }
+  .tree .d { color: #d4d4d8; } .code { flex: 1; padding: 18px 0; line-height: 1.75; }
+  .ln { display: flex; } .ln i { width: 56px; text-align: right; padding-right: 18px; color: #4b4b55; font-style: normal; }
+  .k { color: #f472b6; } .s { color: #a3e635; } .f { color: #60a5fa; } .c { color: #6b7280; } .n { color: #fbbf24; }
+  .term { height: 230px; background: #111114; border-top: 1px solid #222; padding: 12px 18px; color: #a1a1aa; line-height: 1.7; }
+  .term b { color: #e11d48; font-weight: 400; }
+</style></head>
+<body>
+<div class="tabs"><div class="tab on">build.ts</div><div class="tab">server.ts</div><div class="tab">README.md</div></div>
+<div class="wrap">
+  <div class="tree"><div class="d">▾ acme-dashboard</div>&nbsp;&nbsp;▸ node_modules<br>&nbsp;&nbsp;▾ src<br>&nbsp;&nbsp;&nbsp;&nbsp;build.ts<br>&nbsp;&nbsp;&nbsp;&nbsp;server.ts<br>&nbsp;&nbsp;&nbsp;&nbsp;routes.ts<br>&nbsp;&nbsp;▸ logs<br>&nbsp;&nbsp;package.json<br>&nbsp;&nbsp;README.md</div>
+  <div class="code">
+    <div class="ln"><i>1</i><span><span class="k">import</span> { build } <span class="k">from</span> <span class="s">"esbuild"</span>;</span></div>
+    <div class="ln"><i>2</i><span><span class="k">import</span> { rm } <span class="k">from</span> <span class="s">"node:fs/promises"</span>;</span></div>
+    <div class="ln"><i>3</i></div>
+    <div class="ln"><i>4</i><span><span class="c">// Bundles the dashboard for production.</span></span></div>
+    <div class="ln"><i>5</i><span><span class="k">export async function</span> <span class="f">bundle</span>(outdir = <span class="s">"dist"</span>) {</span></div>
+    <div class="ln"><i>6</i><span>&nbsp;&nbsp;<span class="k">await</span> <span class="f">rm</span>(outdir, { recursive: <span class="k">true</span>, force: <span class="k">true</span> });</span></div>
+    <div class="ln"><i>7</i><span>&nbsp;&nbsp;<span class="k">await</span> <span class="f">build</span>({</span></div>
+    <div class="ln"><i>8</i><span>&nbsp;&nbsp;&nbsp;&nbsp;entryPoints: [<span class="s">"src/server.ts"</span>],</span></div>
+    <div class="ln"><i>9</i><span>&nbsp;&nbsp;&nbsp;&nbsp;bundle: <span class="k">true</span>, minify: <span class="k">true</span>, sourcemap: <span class="k">true</span>,</span></div>
+    <div class="ln"><i>10</i><span>&nbsp;&nbsp;&nbsp;&nbsp;target: <span class="s">"node22"</span>, outdir,</span></div>
+    <div class="ln"><i>11</i><span>&nbsp;&nbsp;});</span></div>
+    <div class="ln"><i>12</i><span>&nbsp;&nbsp;console.<span class="f">log</span>(<span class="s">`built in </span>${<span class="f">elapsed</span>()}<span class="s">ms`</span>);</span></div>
+    <div class="ln"><i>13</i><span>}</span></div>
+    <div class="ln"><i>14</i></div>
+    <div class="ln"><i>15</i><span><span class="k">const</span> start = performance.<span class="f">now</span>();</span></div>
+    <div class="ln"><i>16</i><span><span class="k">const</span> <span class="f">elapsed</span> = () =&gt; Math.<span class="f">round</span>(performance.<span class="f">now</span>() - start);</span></div>
+  </div>
+</div>
+<div class="term"><b>~/acme-dashboard</b> $ npm run build<br>built in <span class="n">812</span>ms<br><b>~/acme-dashboard</b> $ du -sh logs<br>1.4G&nbsp;&nbsp;&nbsp;&nbsp;logs<br><b>~/acme-dashboard</b> $ ▌</div>
+</body></html>

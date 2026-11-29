@@ -1,0 +1,15 @@
+# Swift
+.build/
+build/
+spikes/MagicBallSpike/build/
+*.xcodeproj/xcuserdata/
+.DS_Store
+
+# Video project
+video/node_modules/
+video/out/
+video/public/*.mov
+video/public/soundtrack.wav
+video/stage/bbb.mp4
+video/audio/cues.json
+video/scan/
