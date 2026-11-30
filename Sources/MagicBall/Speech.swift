@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Speech
+import MagicBallCore
 
 enum SpeechError: Error, Equatable {
   case nothingHeard, timeout(String), permission(String), failed(String)
@@ -81,6 +82,20 @@ final class WisprEngine: SpeechEngine {
 
   static var isInstalled: Bool { FileManager.default.fileExists(atPath: "/Applications/Wispr Flow.app") }
 
+  /// Whether Wispr Flow can take a capture right now. Signed-in is read from
+  /// whether Wispr's session file has a session entry; no token is read.
+  static func state() -> VoiceRouter.WisprState {
+    guard isInstalled else { return .notInstalled }
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty else { return .notRunning }
+    let url = URL(fileURLWithPath: "\(homeDir)/Library/Application Support/Wispr Flow/session.json")
+    guard let data = try? Data(contentsOf: url),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .signedOut }
+    let hasSession = obj.contains { key, value in
+      (key.lowercased().contains("session") || key.lowercased().contains("auth-token")) && !(value is NSNull) && "\(value)".count > 2
+    }
+    return hasSession ? .ready : .signedOut
+  }
+
   private func open(_ action: String) {
     let cfg = NSWorkspace.OpenConfiguration()
     cfg.activates = false  // don't bring Wispr's window forward
@@ -90,21 +105,8 @@ final class WisprEngine: SpeechEngine {
   }
 
   func start(near point: NSPoint, ready: @escaping (SpeechError?) -> Void) {
-    guard WisprEngine.isInstalled else { return ready(.failed("Wispr Flow is not installed")) }
-    // If Wispr isn't running, the start link would launch it but the start
-    // command is lost while it boots. Launch it first, then continue.
-    if NSRunningApplication.runningApplications(withBundleIdentifier: WisprEngine.bundleId).isEmpty {
-      log("wispr: not running, launching")
-      model.showToast("Starting Wispr Flow…")
-      let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
-      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/Wispr Flow.app"), configuration: cfg) { _, err in
-        DispatchQueue.main.async {
-          if let err { return ready(.failed("Couldn't start Wispr Flow: \(err.localizedDescription)")) }
-          DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.start(near: point, ready: ready) }
-        }
-      }
-      return
-    }
+    // The caller only picks Wispr when it's ready (VoiceRouter); re-check anyway.
+    guard WisprEngine.state() == .ready else { return ready(.failed("Wispr Flow isn't ready")) }
     generation += 1
     let gen = generation
     let front = NSWorkspace.shared.frontmostApplication
@@ -248,7 +250,7 @@ final class WisprEngine: SpeechEngine {
     fmt.timeZone = TimeZone(identifier: "UTC")
     fmt.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
     let sinceStr = fmt.string(from: since)
-    let sql = "select coalesce(status,'') as status, coalesce(nullif(formattedText,''), asrText, '') as text, coalesce(app,'') as app from History where timestamp >= '\(sinceStr)' order by timestamp desc limit 1"
+    let sql = "select coalesce(status,'') as status, coalesce(nullif(formattedText,''), asrText, '') as text, coalesce(app,'') as app from History where timestamp >= '\(sinceStr)' and app = '\(Bundle.main.bundleIdentifier ?? "dev.magicball.app")' order by timestamp desc limit 1"
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
     p.arguments = ["-readonly", "-json", dbPath, sql]
@@ -278,16 +280,26 @@ final class AppleSpeechEngine: SpeechEngine {
   private var lastLoud = Date()
   private var silenceTimer: Timer?
   private var running = false
+  private var recognitionError: String?
+  /// Bumped by stop/cancel, so a permission prompt answered later can't start the mic.
+  private var token = 0
   var onAutoStop: (() -> Void)?
 
   init(model: AppModel) { self.model = model }
 
   func start(near point: NSPoint, ready: @escaping (SpeechError?) -> Void) {
+    token += 1
+    let t = token
+    guard recognizer?.supportsOnDeviceRecognition == true else {
+      return ready(.failed("On-device speech isn't available for English on this Mac. Download it in System Settings → Keyboard → Dictation, or use Wispr Flow."))
+    }
     SFSpeechRecognizer.requestAuthorization { status in
       DispatchQueue.main.async {
+        guard t == self.token else { return }
         guard status == .authorized else { return ready(.permission("Allow Speech Recognition for tama in System Settings → Privacy & Security.")) }
         AVCaptureDevice.requestAccess(for: .audio) { granted in
           DispatchQueue.main.async {
+            guard t == self.token else { return }
             guard granted else { return ready(.permission("Allow Microphone for tama in System Settings → Privacy & Security.")) }
             do { try self.begin(); ready(nil) } catch { ready(.failed("Microphone error: \(error.localizedDescription)")) }
           }
@@ -301,7 +313,8 @@ final class AppleSpeechEngine: SpeechEngine {
     model.partialTranscript = ""
     let req = SFSpeechAudioBufferRecognitionRequest()
     req.shouldReportPartialResults = true
-    req.requiresOnDeviceRecognition = recognizer?.supportsOnDeviceRecognition ?? false
+    req.requiresOnDeviceRecognition = true  // audio never leaves the Mac
+    recognitionError = nil
     request = req
     let input = audio.inputNode
     input.removeTap(onBus: 0)
@@ -321,7 +334,8 @@ final class AppleSpeechEngine: SpeechEngine {
     audio.prepare()
     try audio.start()
     running = true
-    task = recognizer?.recognitionTask(with: req) { [weak self] result, _ in
+    task = recognizer?.recognitionTask(with: req) { [weak self] result, error in
+      if let error, result == nil { DispatchQueue.main.async { self?.recognitionError = error.localizedDescription } }
       guard let result else { return }
       DispatchQueue.main.async {
         self?.latest = result.bestTranscription.formattedString
@@ -347,18 +361,23 @@ final class AppleSpeechEngine: SpeechEngine {
   }
 
   func stop(_ done: @escaping (Result<String, SpeechError>) -> Void) {
+    token += 1
+    let wasRunning = running
     halt()
+    guard wasRunning else { return done(.failure(.nothingHeard)) }  // stopped before the mic started
     let stoppedAt = Date()
     // Let the recogniser finish the last words.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
       task?.finish(); task = nil
       let text = latest.trimmingCharacters(in: .whitespacesAndNewlines)
       log(String(format: "apple: final %.2fs after stop, %d chars", Date().timeIntervalSince(stoppedAt), text.count))
+      if text.isEmpty, let err = recognitionError { return done(.failure(.failed("Speech recognition failed: \(err)"))) }
       done(text.isEmpty ? .failure(.nothingHeard) : .success(text))
     }
   }
 
   func cancel() {
+    token += 1
     halt()
     task?.cancel(); task = nil
     model.partialTranscript = ""

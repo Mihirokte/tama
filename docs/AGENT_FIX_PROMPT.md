@@ -20,6 +20,8 @@ tama (玉) is an open-source macOS app (MIT, by Mihir Okte, https://github.com/M
 - **Voice:**
   - *Wispr Flow* (`/Applications/Wispr Flow.app`): tama opens `wispr-flow://start-hands-free` and `wispr-flow://stop-hands-free`, takes the text Wispr pastes into tama's own field, or reads it from Wispr's local database `~/Library/Application Support/Wispr Flow/flow.sqlite` (table `History`, read-only).
   - *Apple on-device speech*: the fallback. It needs the Microphone and Speech Recognition permissions.
+- **Voice fallback:** if Wispr Flow is chosen but not running or signed in, tama uses Apple speech and shows an amber "!" badge on the ball. That's expected, not a bug.
+- **Auto-clean:** one-off questions are archived after a day, and their Kiro or Codex sessions are deleted. Pending deletions are listed under `retired` in `state.json`. A conversation that seems to be "missing" is probably under Conversations → Archived.
 - **Approvals:** tama auto-allows read-only commands, blocks changes in Read-only mode, and asks the user before destructive commands in Full access mode.
 
 ## Where things are

@@ -36,6 +36,10 @@ struct Settings: Codable, Equatable {
   var ballColorHex: String?
   var bounce = false
   var ballSize: BallSize = .medium
+  /// Edge and height of the ball, so it survives display changes.
+  var placement: BallPlacement?
+  /// Archive one-off questions after a day and delete their agent sessions.
+  var autoClean = true
 
   init() {}
 
@@ -57,13 +61,24 @@ struct Settings: Codable, Equatable {
     ballColorHex = try c.decodeIfPresent(String.self, forKey: .ballColorHex)
     bounce = try c.decodeIfPresent(Bool.self, forKey: .bounce) ?? d.bounce
     ballSize = try c.decodeIfPresent(BallSize.self, forKey: .ballSize) ?? d.ballSize
+    placement = try c.decodeIfPresent(BallPlacement.self, forKey: .placement)
+    autoClean = try c.decodeIfPresent(Bool.self, forKey: .autoClean) ?? d.autoClean
   }
+}
+
+/// An agent session to delete. Written before the delete is attempted, removed
+/// only once it succeeds, so a quit or crash mid-cleanup is retried at launch.
+struct RetiredSession: Codable, Equatable {
+  var agent: AgentKind
+  var sessionId: String
+  var attempts: Int = 0
 }
 
 private struct PersistedState: Codable {
   var settings: Settings
   var conversations: [Conversation]
   var jobs: [Job]
+  var retired: [RetiredSession]?
 }
 
 /// Single source of truth for the UI. Main thread only.
@@ -72,12 +87,22 @@ final class AppModel: ObservableObject {
   @Published var profiles: [Profile] = Profile.defaults
   @Published var conversations: [Conversation] = [] { didSet { scheduleSave() } }
   @Published var jobs: [Job] = [] { didSet { scheduleSave() } }
+  @Published var retired: [RetiredSession] = [] { didSet { scheduleSave() } }
   @Published var approvals: [ApprovalRequest] = []
   /// Latest tool call or command per running job, shown under the answer.
   @Published var activity: [UUID: String] = [:]
   @Published var agentStatus: [AgentKind: AgentStatus] = [:]
   @Published var agentCommands: [AgentKind: [SlashCommand]] = [:]
   @Published var kiroModes: [(id: String, name: String)] = []
+  /// Shown as a badge on the ball, e.g. "Wispr Flow isn't running".
+  @Published var voiceWarning: String?
+  /// Engine used by the capture in progress (the setting may change mid-capture).
+  @Published var captureEngine: VoiceEngineKind?
+  /// Conversation a voice capture continues, if it's a spoken follow-up.
+  @Published var voiceFollowUp: UUID?
+  /// Wispr captures in a row that returned nothing; two switch to Apple speech.
+  var wisprFailures = 0
+  private var toastGeneration = 0
   @Published var voiceState: BallState = .idle
   @Published var micLevel: Float = 0
   @Published var partialTranscript = ""
@@ -99,9 +124,21 @@ final class AppModel: ObservableObject {
   }
 
   func load() {
-    if let data = try? Data(contentsOf: stateURL), let s = try? JSONDecoder.iso.decode(PersistedState.self, from: data) {
+    guard let data = try? Data(contentsOf: stateURL) else { loadProfiles(); return }
+    let decoded: PersistedState?
+    do { decoded = try JSONDecoder.iso.decode(PersistedState.self, from: data) } catch {
+      // Never overwrite unreadable history with defaults: keep a copy first.
+      let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+      let backup = appSupportDir.appendingPathComponent("state.unreadable-\(stamp).json")
+      try? FileManager.default.copyItem(at: stateURL, to: backup)
+      log("state: couldn't read state.json (\(error)); saved a copy as \(backup.lastPathComponent)")
+      decoded = nil
+      DispatchQueue.main.async { self.showToast("Couldn't read saved history. A copy was kept in Application Support.") }
+    }
+    if let s = decoded {
       settings = s.settings
       conversations = s.conversations
+      retired = s.retired ?? []
       // Anything active when the app last quit can't be resumed mid-turn.
       jobs = s.jobs.map { j in
         var j = j
@@ -136,7 +173,11 @@ final class AppModel: ObservableObject {
     // Keep history bounded: last 300 jobs, and conversations that still have jobs.
     let keptJobs = Array(jobs.sorted { $0.createdAt < $1.createdAt }.suffix(300))
     let keptIds = Set(keptJobs.map(\.conversationId))
-    let state = PersistedState(settings: settings, conversations: conversations.filter { keptIds.contains($0.id) }, jobs: keptJobs)
+    // Conversations trimmed out of history still have agent sessions: retire them too.
+    for c in conversations where !keptIds.contains(c.id) {
+      if let sid = c.agentSessionId, !retired.contains(where: { $0.sessionId == sid }) { retired.append(RetiredSession(agent: c.agent, sessionId: sid)) }
+    }
+    let state = PersistedState(settings: settings, conversations: conversations.filter { keptIds.contains($0.id) }, jobs: keptJobs, retired: retired)
     if let data = try? JSONEncoder.iso.encode(state) { try? data.write(to: stateURL, options: .atomic) }
   }
 
@@ -155,9 +196,27 @@ final class AppModel: ObservableObject {
     change(&conversations[i])
   }
 
-  func showToast(_ text: String) {
+  func showToast(_ text: String, seconds: Double = 3) {
     toast = text
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.toast == text { self?.toast = nil } }
+    toastGeneration += 1
+    let gen = toastGeneration
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      if self?.toastGeneration == gen { self?.toast = nil }
+    }
+  }
+
+  /// When a conversation was last used: its latest message or answer.
+  func lastActivity(_ conv: Conversation) -> Date {
+    let jobDates = jobs.filter { $0.conversationId == conv.id }.map { $0.finishedAt ?? $0.createdAt }
+    return ([conv.updatedAt] + jobDates).max() ?? conv.updatedAt
+  }
+
+  func lifespan(_ conv: Conversation) -> ConversationClassifier.Verdict {
+    let js = jobs.filter { $0.conversationId == conv.id }.sorted { $0.createdAt < $1.createdAt }
+    return ConversationClassifier.classify(.init(
+      prompts: js.map(\.prompt), answerLength: js.map(\.answer.count).max() ?? 0, profileId: conv.profileId,
+      access: conv.access, usedAgentMode: conv.agentMode != nil, pinned: conv.keep == true,
+      hadApproval: conv.tookActions == true, hadToolWrite: conv.tookActions == true))
   }
 
   func flashBall(_ state: BallState, seconds: Double = 1.2) {

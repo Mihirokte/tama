@@ -100,6 +100,7 @@ struct BubbleView: View {
   @ObservedObject var state: BubbleState
   var service: AgentService
   var onFollowUp: (UUID) -> Void
+  var onVoiceFollowUp: (UUID) -> Void
   var onClose: () -> Void
 
   var body: some View {
@@ -186,6 +187,8 @@ struct BubbleView: View {
         }
         Button { onFollowUp(job.conversationId) } label: { Label("Follow up", systemImage: "arrowshape.turn.up.left") }
           .buttonStyle(PillButton())
+        Button { onVoiceFollowUp(job.conversationId) } label: { Image(systemName: "mic.fill") }
+          .buttonStyle(PillButton()).help("Say your follow-up")
         Spacer()
         let count = model.jobs.filter { $0.conversationId == job.conversationId }.count
         if count > 1 { Text("\(count) messages").font(.system(size: 11)).foregroundStyle(.secondary) }
@@ -259,6 +262,7 @@ struct ComposerView: View {
   @ObservedObject var state: ComposerState
   var onSubmit: (String, UUID?) -> Void
   var onClose: () -> Void
+  var onVoice: (UUID?) -> Void
   @FocusState private var focused: Bool
 
   private var suggestions: [SlashCommand] {
@@ -278,6 +282,8 @@ struct ComposerView: View {
           Chip(icon: "plus.bubble", text: "New conversation", tint: .primary)
         }
         Spacer()
+        Button { onVoice(state.followUp) } label: { Image(systemName: "mic.fill").font(.system(size: 12, weight: .semibold)) }
+          .buttonStyle(PillButton()).help(state.followUp == nil ? "Say it instead" : "Say your follow-up")
         let agent = state.followUp.flatMap { model.conversation($0)?.agent } ?? model.settings.agent
         let access = state.followUp.flatMap { model.conversation($0)?.access } ?? model.settings.access
         Chip(icon: "person.crop.circle", text: model.currentProfile.name)
@@ -378,7 +384,8 @@ struct ListeningPill: View {
   private var label: String {
     if model.voiceState == .transcribing { return "Transcribing…" }
     if !model.partialTranscript.isEmpty { return String(model.partialTranscript.suffix(48)) }
-    return model.settings.voice == .wispr ? "Listening with Wispr · click to send" : "Listening · click to send"
+    let follow = model.voiceFollowUp.flatMap { model.conversation($0)?.title }.map { "Follow-up · " } ?? ""
+    return (model.captureEngine == .wispr ? "\(follow)Listening with Wispr" : "\(follow)Listening") + " · click to send"
   }
 }
 

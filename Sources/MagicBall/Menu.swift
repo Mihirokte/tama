@@ -18,7 +18,7 @@ final class MenuBuilder: NSObject {
     m.addItem(sub("Agent", icon: "cpu", agentMenu(), detail: model.settings.agent.displayName))
     m.addItem(sub("Profile", icon: "person.crop.circle", profileMenu(), detail: model.currentProfile.name))
     m.addItem(sub("Access", icon: model.settings.access == .readOnly ? "eye" : "bolt.fill", accessMenu(), detail: model.settings.access.displayName))
-    m.addItem(sub("Voice", icon: "waveform", voiceMenu(), detail: model.settings.voice.displayName))
+    m.addItem(sub("Voice", icon: model.voiceWarning == nil ? "waveform" : "exclamationmark.triangle", voiceMenu(), detail: model.voiceWarning == nil ? model.settings.voice.displayName : "Apple (Wispr unavailable)"))
     m.addItem(sub("Appearance", icon: "paintpalette", appearanceMenu(), detail: model.settings.skin.displayName))
     m.addItem(toggle("Slash commands", icon: "command", on: model.settings.slashCommands) { [model] in model.settings.slashCommands.toggle() })
     let active = model.jobs.filter { $0.status.isActive }
@@ -37,7 +37,8 @@ final class MenuBuilder: NSObject {
 
   private func conversationsMenu() -> NSMenu {
     let m = NSMenu(); m.autoenablesItems = false
-    let recent = model.conversations.sorted { $0.updatedAt > $1.updatedAt }.prefix(12)
+    let recent = model.conversations.filter { $0.archivedAt == nil }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12)
+    let archived = model.conversations.filter { $0.archivedAt != nil }.sorted { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }.prefix(15)
     if recent.isEmpty { m.addItem(disabled("No conversations yet")) }
     for conv in recent {
       let jobs = model.jobs.filter { $0.conversationId == conv.id }
@@ -47,16 +48,36 @@ final class MenuBuilder: NSObject {
       let sm = NSMenu(); sm.autoenablesItems = false
       sm.addItem(item("Open", icon: "text.bubble") { [c] in c.openConversation(conv.id) })
       sm.addItem(item("Continue…", icon: "arrowshape.turn.up.left") { [c] in c.continueConversation(conv.id) })
+      sm.addItem(item("Continue by voice", icon: "mic") { [c] in c.startVoiceFollowUp(conv.id) })
+      let keep = item("Keep (don't auto-clean)", icon: "bookmark") { [c] in c.toggleKeep(conv.id) }
+      keep.state = conv.keep == true ? .on : .off
+      sm.addItem(keep)
       if let last, last.status.isActive {
         sm.addItem(item("Stop", icon: "stop.fill") { [c] in c.service.cancel(last.id) })
       }
       sm.addItem(.separator())
       sm.addItem(disabled("\(conv.agent.displayName) · \(conv.access.displayName) · \(jobs.count) message\(jobs.count == 1 ? "" : "s")"))
+      let life = model.lifespan(conv)
+      sm.addItem(disabled(life.lifespan == .ephemeral && conv.keep != true ? "Quick question: archived after a day" : "Kept (\(life.reason))"))
       let title = (unread ? "● " : "") + conv.title
       m.addItem(sub(title, icon: icon(for: last?.status), sm, detail: status))
     }
-    if !recent.isEmpty {
+    if !archived.isEmpty {
+      let am = NSMenu(); am.autoenablesItems = false
+      am.addItem(disabled("Agent sessions deleted. Continue starts a fresh one with a recap."))
+      for conv in archived {
+        let sm = NSMenu(); sm.autoenablesItems = false
+        sm.addItem(item("Open", icon: "text.bubble") { [c] in c.openConversation(conv.id) })
+        sm.addItem(item("Continue…", icon: "arrowshape.turn.up.left") { [c] in c.continueConversation(conv.id) })
+        am.addItem(sub(conv.title, icon: "archivebox", sm))
+      }
       m.addItem(.separator())
+      m.addItem(sub("Archived", icon: "archivebox", am, detail: "\(archived.count)"))
+    }
+    m.addItem(.separator())
+    m.addItem(toggle("Auto-clean quick questions", icon: "sparkles", on: model.settings.autoClean) { [model] in model.settings.autoClean.toggle() })
+    m.addItem(item("Clean up now", icon: "wand.and.stars") { [c] in c.cleanUpNow() })
+    if !recent.isEmpty {
       m.addItem(item("Clear history", icon: "trash") { [c] in c.clearHistory() })
     }
     return m
@@ -146,6 +167,18 @@ final class MenuBuilder: NSObject {
       m.addItem(i)
     }
     m.addItem(.separator())
+    let pm = NSMenu(); pm.autoenablesItems = false
+    let p = model.settings.placement
+    let l = item("Left edge", icon: "arrow.left.to.line") { [c] in c.moveBall(edge: .left) }; l.state = p?.edge == .left ? .on : .off
+    let r = item("Right edge", icon: "arrow.right.to.line") { [c] in c.moveBall(edge: .right) }; r.state = p?.edge != .left ? .on : .off
+    pm.addItem(l); pm.addItem(r); pm.addItem(.separator())
+    for (name, f, icon) in [("Top", 0.95, "arrow.up.to.line"), ("Middle", 0.5, "minus"), ("Bottom", 0.05, "arrow.down.to.line")] {
+      pm.addItem(item(name, icon: icon) { [c] in c.moveBall(fraction: f) })
+    }
+    pm.addItem(.separator())
+    pm.addItem(disabled("Or drag the ball anywhere; it snaps to the nearest edge."))
+    m.addItem(sub("Position", icon: "arrow.up.and.down.and.arrow.left.and.right", pm))
+    m.addItem(.separator())
     m.addItem(disabled("Size"))
     for size in BallSize.allCases {
       let i = item(size.displayName, icon: size == .small ? "circle.fill" : (size == .medium ? "circle.circle" : "largecircle.fill.circle")) { [c] in c.setBallSize(size) }
@@ -192,6 +225,7 @@ final class MenuBuilder: NSObject {
       if v == .wispr, !WisprEngine.isInstalled { i.isEnabled = false; i.title += " — not installed" }
       m.addItem(i)
     }
+    if let w = model.voiceWarning { m.addItem(.separator()); m.addItem(disabled("⚠︎ \(w)")) }
     m.addItem(.separator())
     m.addItem(toggle("Stop on silence (Apple)", icon: "speaker.slash", on: model.settings.stopOnSilence) { [model] in model.settings.stopOnSilence.toggle() })
     return m

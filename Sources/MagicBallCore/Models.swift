@@ -100,6 +100,14 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
   public var agentSessionId: String?
   public var createdAt: Date
   public var updatedAt: Date
+  /// Set when the auto-cleaner archives it. The agent's own session is deleted then.
+  public var archivedAt: Date?
+  /// The user chose to keep it; never auto-cleaned.
+  public var keep: Bool?
+  /// Kiro agent or workflow mode used for it, if any.
+  public var agentMode: String?
+  /// The agent did more than read (an edit, or a command that needed approval).
+  public var tookActions: Bool?
 
   public init(id: UUID = UUID(), title: String, agent: AgentKind, profileId: String, access: AccessMode, cwd: String, createdAt: Date = Date()) {
     self.id = id; self.title = title; self.agent = agent; self.profileId = profileId

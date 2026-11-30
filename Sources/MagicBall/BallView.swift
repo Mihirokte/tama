@@ -163,6 +163,7 @@ final class BallView: NSView {
   private let shade = CAGradientLayer()
   private let specular = CAGradientLayer()
   private let rim = CAShapeLayer()
+  private let badge = CATextLayer()
   private var orbBase: CAGradientLayer?
   private var orbSwirls: [CAGradientLayer] = []
 
@@ -245,6 +246,32 @@ final class BallView: NSView {
     rim.path = CGPath(ellipseIn: sphere.bounds.insetBy(dx: 0.5, dy: 0.5), transform: nil)
     rim.fillColor = NSColor.clear.cgColor
     sphere.addSublayer(rim)
+
+    // Warning badge, top-right of the sphere: Wispr Flow chosen but unavailable.
+    let b = max(12, d * 0.34)
+    badge.frame = CGRect(x: f.maxX - b * 0.75, y: f.maxY - b * 0.75, width: b, height: b)
+    badge.cornerRadius = b / 2
+    badge.backgroundColor = NSColor(hex: 0xF59E0B).cgColor
+    badge.borderColor = NSColor(white: 0.05, alpha: 1).cgColor
+    badge.borderWidth = 1.5
+    badge.string = "!"
+    badge.font = NSFont.systemFont(ofSize: b * 0.7, weight: .heavy)
+    badge.fontSize = b * 0.7
+    badge.alignmentMode = .center
+    badge.foregroundColor = NSColor.black.cgColor
+    badge.contentsScale = 3
+    badge.isHidden = true
+    root.addSublayer(badge)
+  }
+
+  func setWarning(_ on: Bool) {
+    guard badge.isHidden == on else { return }
+    badge.isHidden = !on
+    if on {
+      let a = CABasicAnimation(keyPath: "transform.scale")
+      a.fromValue = 0.4; a.toValue = 1; a.duration = 0.25
+      badge.add(a, forKey: "pop")
+    }
   }
 
   // MARK: configure

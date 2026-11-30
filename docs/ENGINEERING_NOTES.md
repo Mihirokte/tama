@@ -105,6 +105,30 @@ Tested with speech played through the speakers: the text pasted 1.26 s after sto
 
 `SFSpeechRecognizer` with `requiresOnDeviceRecognition`. The pill shows live partial text. Recording stops after 1.6 s of silence once speech has been heard, or after 8 s if nothing is said (this can be turned off in the menu).
 
+## Auto-clean (v1.1)
+
+- **Classifier:** `ConversationClassifier` in `MagicBallCore/Cleaner.swift` is a deterministic rule set; it doesn't call a model.
+  - It keeps a conversation if it's pinned, uses a non-Quick profile, Full access or a Kiro mode, the agent took actions, it has follow-ups, it's a slash command, mentions work words (files, code, my/our…), or opens with a work verb.
+  - It marks a conversation one-off only when the first message opens like a lookup ("what", "who", "define"…), it's at most 30 words, and the answer is at most 1,500 characters.
+  - Everything else is unsure, and unsure is never auto-deleted.
+- **Planner:** `CleanupPlanner` picks conversations idle at least 24 h. It skips active, open (bubble, composer or voice follow-up) and unread ones, and takes the oldest first, at most 5 per sweep. A clock that has gone backwards counts as fresh.
+- **Deletion:**
+  - Sessions to delete are written as tombstones (`retired` in state.json) before anything is deleted, and a tombstone is removed only once the delete succeeds. Each gets at most 5 tries, so a quit or crash mid-clean is retried at the next launch.
+  - Kiro is deleted with ACP `session/delete` over a short-lived connection; this removes `~/.kiro/sessions/<hash>/<sid>/`. Codex is deleted with `codex delete --force <uuid>`, which needs `--force` when there's no terminal.
+  - Only session ids tama stored are ever deleted.
+  - The unused warm spare is also tombstoned, so it doesn't leak across launches.
+- **Sweeps** run 20 s after launch, then every 30 min.
+- **Follow-up to an archived conversation** un-archives it and starts a fresh session with a recap of up to 3 earlier exchanges. The profile instructions and read-only preamble are sent again. The same happens when Kiro `session/load` fails.
+
+## Voice routing (v1.1)
+
+- `VoiceRouter` picks Wispr only when `WisprEngine.state()` is `.ready`: installed, running (by bundle id), and signed in (`session.json` has a session entry; no token is read). Otherwise it picks Apple and sets `voiceWarning`, which shows as the badge on the ball.
+- The badge is re-checked every 3 s while idle. Two empty Wispr captures in a row also switch to Apple.
+- Only Wispr History rows whose `app` is tama's bundle id are accepted, so dictation into other apps can't become a prompt.
+- Apple speech requires on-device recognition (audio never leaves the Mac) and surfaces recognition errors. A capture token stops a permission prompt that's answered late from starting the mic.
+- Gestures wait the full system double-click interval before starting or stopping, so a double-click cancels instead of sending.
+- Spoken follow-ups carry `voiceFollowUp` through to `submit`.
+
 ## Other failure cases
 
 | Case | Behaviour |

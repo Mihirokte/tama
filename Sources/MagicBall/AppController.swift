@@ -76,8 +76,19 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       }
     }
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-      self?.snapBall(animated: false)
+      self?.placeBall()
     }
+    service.openConversations = { [weak self] in
+      guard let self else { return [] }
+      var open = Set<UUID>()
+      if self.bubblePanel.isVisible, let j = self.bubbleState.jobId, let c = self.model.job(j)?.conversationId { open.insert(c) }
+      if let f = self.composerState.followUp { open.insert(f) }
+      if let f = self.model.voiceFollowUp { open.insert(f) }
+      return open
+    }
+    // First sweep once agents are discovered: finishes deletions left from last time.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.service.runCleanup() }
+    refreshVoiceWarning()
     // Warm a Kiro session once sign-in status is known.
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.service.warmKiro() }
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
@@ -230,10 +241,24 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       case let a where a.hasPrefix("stage:"): self.showStage(String(a.dropFirst(6)))
       case "cursor:hide": NSCursor.hide(); CGDisplayHideCursor(CGMainDisplayID())
       case "cursor:show": NSCursor.unhide(); CGDisplayShowCursor(CGMainDisplayID())
+      case let a where a.hasPrefix("age:"):
+        // Backdate the latest conversation by N hours (cleaner simulation).
+        let h = Double(a.dropFirst(4)) ?? 25
+        if let c = self.model.conversations.max(by: { $0.updatedAt < $1.updatedAt }) {
+          let d = Date().addingTimeInterval(-h * 3600)
+          self.model.updateConversation(c.id) { $0.updatedAt = d; $0.createdAt = d }
+          for j in self.model.jobs where j.conversationId == c.id { self.model.updateJob(j.id) { $0.createdAt = d; $0.finishedAt = d; $0.read = true } }
+        }
+      case "cleanup": log("debug: cleanup archived \(self.service.runCleanup(force: true))")
+      case "voicefollowup": if let c = self.model.conversations.max(by: { $0.updatedAt < $1.updatedAt }) { self.startVoiceFollowUp(c.id) }
+      case "warning": self.refreshVoiceWarning(); log("debug: warning=\(self.model.voiceWarning ?? "none") wispr=\(WisprEngine.state())")
+      case let a where a.hasPrefix("edge:"): self.moveBall(edge: a.hasSuffix("left") ? .left : .right)
+      case let a where a.hasPrefix("height:"): self.moveBall(fraction: Double(a.dropFirst(7)) ?? 0.5)
       case "composer:followup":
         if let c = self.model.conversations.max(by: { $0.updatedAt < $1.updatedAt }) { self.openComposer(followUp: c.id) }
       case "send":
         let text = self.composerState.text, follow = self.composerState.followUp
+        self.composerState.text = ""
         self.closeComposer(restore: true); self.submit(text, followUp: follow)
       case let a where a.hasPrefix("menu:"):
         let parts = a.dropFirst(5).split(separator: ",")
@@ -250,6 +275,8 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
           log("dump: \(j.id.uuidString.prefix(8)) conv=\(j.conversationId.uuidString.prefix(8)) \(j.status.rawValue) prompt=\(j.prompt.prefix(40)) answer=\(j.answer.prefix(160).replacingOccurrences(of: "\n", with: " ")) err=\(j.error ?? "-")")
         }
         log("dump: ballFrame=\(NSStringFromRect(self.ballPanel.frame)) bubbleFrame=\(NSStringFromRect(self.bubblePanel.frame)) composerFrame=\(NSStringFromRect(self.composerPanel.frame)) screen=\(NSStringFromRect(self.ballPanel.screen?.frame ?? .zero))")
+        for c in self.model.conversations.suffix(8) { log("dump: conv \(c.id.uuidString.prefix(8)) \(c.title.prefix(30)) archived=\(c.archivedAt != nil) session=\(c.agentSessionId ?? "-") life=\(self.model.lifespan(c).lifespan.rawValue)/\(self.model.lifespan(c).reason)") }
+        log("dump: retired=\(self.model.retired.map { "\($0.agent.rawValue):\($0.sessionId.prefix(12))x\($0.attempts)" }) placement=\(String(describing: self.model.settings.placement))")
         log("dump: approvals=\(self.model.approvals.map(\.title)) bubble=\(self.bubblePanel.isVisible) composer=\(self.composerPanel.isVisible) voice=\(self.voicePhase)")
       default: break
       }
@@ -319,11 +346,12 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     ballPanel = makePanel(size: NSSize(width: 60, height: 60), activating: false, key: false)
     ballPanel.hasShadow = false
     installBallView()
-    let size = ballPanel.frame.size
-    let screen = NSScreen.withMouse.visibleFrame
-    let origin = model.settings.ballOrigin ?? NSPoint(x: screen.maxX - size.width - 8, y: screen.midY)
-    ballPanel.setFrameOrigin(origin)
-    snapBall(animated: false)
+    if model.settings.placement == nil, let o = model.settings.ballOrigin {
+      ballPanel.setFrameOrigin(o)  // migrate the old saved point once
+      snapBall(animated: false)
+    } else {
+      placeBall()
+    }
     ballPanel.orderFrontRegardless()
   }
 
@@ -370,30 +398,59 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     let active = model.jobs.filter { $0.status.isActive }.count
     var s = "\(model.settings.agent.displayName) · \(model.currentProfile.name) · \(model.settings.access.displayName) · \(model.settings.voice.displayName)"
     if active > 0 { s += "\n\(active) running" }
+    if let w = model.voiceWarning { s += "\n⚠︎ \(w)" }
     s += "\nClick: talk · Double-click: type · Right-click: menu"
     return s
   }
 
-  /// Keeps the ball on screen and against the nearest side edge.
-  private func snapBall(animated: Bool) {
-    let f = ballPanel.frame
-    let screen = (NSScreen.screens.first { $0.frame.intersects(f) } ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-    let leftX = screen.minX + 2
-    let rightX = screen.maxX - f.width - 2
-    let x = abs(f.midX - screen.minX) < abs(screen.maxX - f.midX) ? leftX : rightX
-    let y = min(max(f.minY, screen.minY + 2), screen.maxY - f.height - 2)
-    let target = NSRect(x: x, y: y, width: f.width, height: f.height)
-    if animated {
-      NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.22; ballPanel.animator().setFrame(target, display: true) }
-    } else {
-      ballPanel.setFrame(target, display: true)
-    }
-    model.settings.ballOrigin = target.origin
+  static func displayId(_ s: NSScreen) -> UInt32? {
+    (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+  }
+
+  /// The screen holding most of `rect`, else the nearest one.
+  static func screen(for rect: NSRect) -> NSScreen {
+    let screens = NSScreen.screens
+    if let best = screens.max(by: { $0.frame.intersection(rect).area < $1.frame.intersection(rect).area }), best.frame.intersection(rect).area > 0 { return best }
+    let c = NSPoint(x: rect.midX, y: rect.midY)
+    return screens.min { hypot($0.frame.midX - c.x, $0.frame.midY - c.y) < hypot($1.frame.midX - c.x, $1.frame.midY - c.y) } ?? NSScreen.main ?? screens[0]
+  }
+
+  /// Puts the ball where its saved placement says: same edge and height, on
+  /// the same display if it's still connected, otherwise the main one.
+  func placeBall(animated: Bool = false) {
+    let size = ballPanel.frame.width
+    let p = model.settings.placement ?? BallPlacement(edge: .right, fraction: 0.55)
+    let screen = NSScreen.screens.first { AppController.displayId($0) == p.displayId } ?? NSScreen.main ?? NSScreen.screens[0]
+    let v = screen.visibleFrame
+    let o = p.origin(in: (Double(v.minX), Double(v.minY), Double(v.width), Double(v.height)), size: Double(size))
+    let target = NSRect(x: o.x, y: o.y, width: size, height: size)
+    if animated { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.22; ballPanel.animator().setFrame(target, display: true) } }
+    else { ballPanel.setFrame(target, display: true) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.layoutAttached() }
   }
 
+  /// After a drag: snap to the nearest side edge of the screen it was dropped on, and remember it.
+  private func snapBall(animated: Bool) {
+    let f = ballPanel.frame
+    let screen = AppController.screen(for: f)
+    let v = screen.visibleFrame
+    model.settings.placement = BallPlacement.from(center: Double(f.midX), Double(f.midY), in: (Double(v.minX), Double(v.minY), Double(v.width), Double(v.height)),
+                                                  size: Double(f.width), displayId: AppController.displayId(screen))
+    model.settings.ballOrigin = nil
+    placeBall(animated: animated)
+  }
+
+  /// Menu presets: an edge, and a height.
+  func moveBall(edge: BallPlacement.Edge? = nil, fraction: Double? = nil) {
+    var p = model.settings.placement ?? BallPlacement(edge: .right, fraction: 0.55, displayId: AppController.displayId(AppController.screen(for: ballPanel.frame)))
+    if let edge { p.edge = edge }
+    if let fraction { p.fraction = fraction }
+    model.settings.placement = p
+    placeBall(animated: true)
+  }
+
   private var ballOnRight: Bool {
-    let screen = (ballPanel.screen ?? NSScreen.main!).visibleFrame
+    let screen = AppController.screen(for: ballPanel.frame).visibleFrame
     return ballPanel.frame.midX > screen.midX
   }
 
@@ -429,7 +486,17 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     updateToast()
   }
 
+  private var tickCount = 0
+  /// Badge on the ball when Wispr Flow is chosen but can't be used.
+  func refreshVoiceWarning() {
+    let choice = VoiceRouter.choose(preferred: model.settings.voice, wispr: WisprEngine.state(), recentWisprFailures: model.wisprFailures)
+    if model.voiceWarning != choice.warning { model.voiceWarning = choice.warning; log("voice: \(choice.warning ?? "Wispr Flow ready")") }
+    ballView.setWarning(choice.warning != nil)
+  }
+
   private func tick() {
+    tickCount += 1
+    if tickCount % 3 == 0, voicePhase == .idle { refreshVoiceWarning() }
     // Auto-hide a finished, unpinned bubble after 25 s without hover.
     guard bubblePanel.isVisible, !bubbleState.pinned, !bubbleState.hovering,
           let id = bubbleState.jobId, let job = model.job(id), job.status.isFinished,
@@ -446,40 +513,65 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       let work = DispatchWorkItem { [weak self] in self?.startVoice() }
       pendingStart = work
       // Wait out the double-click window so a double-click doesn't start Wispr.
-      DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 0.3), execute: work)
+      DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     case .pending:
       break
     case .starting, .listening:
-      stopVoice()
+      // Wait out the double-click window: a second click cancels instead of sending.
+      guard pendingStop == nil else { break }
+      let work = DispatchWorkItem { [weak self] in self?.pendingStop = nil; self?.stopVoice() }
+      pendingStop = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     case .transcribing:
       model.showToast("Still transcribing…")
     }
   }
 
+  private var pendingStop: DispatchWorkItem?
+
   private func ballDoubleClicked() {
     pendingStart?.cancel(); pendingStart = nil
+    pendingStop?.cancel(); pendingStop = nil
     if voicePhase == .starting || voicePhase == .listening {
       log("double-click during capture: cancelling voice")
       activeEngine?.cancel(); activeEngine = nil
-      model.voiceState = .idle
+      model.voiceState = .idle; model.captureEngine = nil
     }
     if voicePhase != .transcribing { voicePhase = .idle }
-    openComposer(followUp: nil)
+    openComposer(followUp: model.voiceFollowUp)
+    model.voiceFollowUp = nil
   }
 
   // MARK: - Voice
 
+  /// Starts a spoken follow-up to `conversation`.
+  func startVoiceFollowUp(_ conversation: UUID) {
+    guard voicePhase == .idle else { return }
+    model.voiceFollowUp = conversation
+    voicePhase = .pending
+    startVoice()
+  }
+
   private func startVoice() {
     pendingStart = nil
     guard voicePhase == .pending else { return }
-    if composerPanel.isVisible { closeComposer(restore: false) }
+    // Clicking the ball while a follow-up box is open continues that conversation by voice.
+    if composerPanel.isVisible {
+      if let f = composerState.followUp, model.voiceFollowUp == nil { model.voiceFollowUp = f }
+      closeComposer(restore: false)
+    }
     hideBubble()  // the previous answer closes before listening starts
     model.toast = nil
     voicePhase = .starting
     voiceStartedAt = Date()
     model.voiceState = .listening
     model.partialTranscript = ""
-    let engine: SpeechEngine = model.settings.voice == .wispr && WisprEngine.isInstalled ? wispr : apple
+    let choice = VoiceRouter.choose(preferred: model.settings.voice, wispr: WisprEngine.state(), recentWisprFailures: model.wisprFailures)
+    model.voiceWarning = choice.warning
+    ballView.setWarning(choice.warning != nil)
+    if let w = choice.warning { model.showToast(w) }
+    let engine: SpeechEngine = choice.engine == .wispr ? wispr : apple
+    model.captureEngine = choice.engine
     activeEngine = engine
     engine.onAutoStop = { [weak self] in
       guard let self, self.voicePhase == .listening else { return }
@@ -487,12 +579,13 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       self.stopVoice()
     }
     let anchor = NSPoint(x: ballPanel.frame.midX, y: ballPanel.frame.midY)
-    log("voice: start via \(model.settings.voice.rawValue)")
+    log("voice: start via \(choice.engine.rawValue)\(model.voiceFollowUp.map { " (follow-up \($0.uuidString.prefix(8)))" } ?? "")")
     engine.start(near: anchor) { [weak self] err in
       guard let self, self.activeEngine === engine else { return }
       if let err {
         log("voice: start failed: \(err.message)")
         self.voicePhase = .idle; self.model.voiceState = .idle; self.activeEngine = nil
+        self.model.captureEngine = nil; self.model.voiceFollowUp = nil
         self.model.showToast(err.message); self.model.flashBall(.error)
         return
       }
@@ -511,9 +604,16 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       self.model.voiceState = .idle
       self.model.partialTranscript = ""
       self.activeEngine = nil
+      let usedWispr = self.model.captureEngine == .wispr
+      let follow = self.model.voiceFollowUp
+      self.model.captureEngine = nil
+      self.model.voiceFollowUp = nil
       switch result {
-      case let .success(text): self.submit(text, followUp: nil)
+      case let .success(text):
+        if usedWispr { self.model.wisprFailures = 0 }
+        self.submit(text, followUp: follow)
       case let .failure(err):
+        if usedWispr, case .timeout = err { self.model.wisprFailures += 1; self.refreshVoiceWarning() }
         self.model.showToast(err.message)
         if err != .nothingHeard { self.model.flashBall(.error) }
       }
@@ -565,7 +665,9 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       (bubbleState.jobId.flatMap { model.job($0)?.status.isActive } ?? false))
     let composerOpen = composerPanel.isVisible
     if job.status == .needsApproval {
-      if !composerOpen { showBubble(id, force: true) }
+      // Don't cover another pending approval or a pinned answer; the notification brings this one up.
+      let showingOtherApproval = bubblePanel.isVisible && (bubbleState.jobId.map { cur in model.approvals.contains { $0.jobId == cur } } ?? false)
+      if !composerOpen, !showingOtherApproval, !bubbleState.pinned { showBubble(id, force: true) }
       notify(title: "tama needs your OK", body: model.approvals.first { $0.jobId == id }?.title ?? job.prompt, jobId: id)
     } else if job.status.isFinished {
       if !bubbleBusy, !composerOpen { showBubble(id, force: true) }
@@ -598,6 +700,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     bubblePanel = makePanel(size: NSSize(width: 400, height: 200), activating: false, key: true)
     let view = BubbleView(model: model, state: bubbleState, service: service,
                           onFollowUp: { [weak self] conv in self?.openComposer(followUp: conv) },
+                          onVoiceFollowUp: { [weak self] conv in self?.startVoiceFollowUp(conv) },
                           onClose: { [weak self] in self?.hideBubble() })
     bubblePanel.contentView = NSHostingView(rootView: view)
   }
@@ -613,6 +716,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     if let job = model.job(id), job.status.isFinished { model.updateJob(id) { $0.read = true } }
     layoutAttached()
     bubblePanel.orderFrontRegardless()
+    layoutAttached()  // size is known only once it's on screen
   }
 
   private func hideBubble() {
@@ -624,7 +728,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
   private func layoutAttached() {
     guard let ballPanel else { return }
     let ball = ballPanel.frame
-    let screen = (ballPanel.screen ?? NSScreen.main!).visibleFrame
+    let screen = AppController.screen(for: ball).visibleFrame
     let gap: CGFloat = 8
 
     if bubblePanel.isVisible, let host = bubblePanel.contentView {
@@ -639,13 +743,15 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     let listening = model.voiceState != .idle
     if listening, let host = pillPanel.contentView {
       let size = host.fittingSize
-      let x = ballOnRight ? ball.minX - size.width - 2 : ball.maxX + 2
+      var x = ballOnRight ? ball.minX - size.width - 2 : ball.maxX + 2
+      x = min(max(x, screen.minX + 4), screen.maxX - size.width - 4)
       let y = ball.midY - size.height / 2
       pillPanel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
       if !pillPanel.isVisible { pillPanel.orderFrontRegardless() }
     } else if pillPanel.isVisible {
       pillPanel.orderOut(nil)
     }
+    positionToast()
   }
 
   // MARK: - Pill & toast
@@ -665,13 +771,22 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     guard model.toast != lastToast else { return }
     lastToast = model.toast
     guard let text = model.toast else { toastPanel.orderOut(nil); return }
-    let host = NSHostingView(rootView: ToastView(text: text))
-    toastPanel.contentView = host
+    toastPanel.contentView = NSHostingView(rootView: ToastView(text: text))
+    positionToast()
+    toastPanel.orderFrontRegardless()
+  }
+
+  /// Below the ball, on its inner side, kept on screen.
+  private func positionToast() {
+    guard toastPanel.isVisible || model.toast != nil, let host = toastPanel.contentView else { return }
     let size = host.fittingSize
     let ball = ballPanel.frame
-    let x = ballOnRight ? ball.minX - size.width - 4 : ball.maxX + 4
-    toastPanel.setFrame(NSRect(x: x, y: ball.minY - size.height + 6, width: size.width, height: size.height), display: true)
-    toastPanel.orderFrontRegardless()
+    let v = AppController.screen(for: ball).visibleFrame
+    var x = ballOnRight ? ball.maxX - size.width - 6 : ball.minX + 6
+    x = min(max(x, v.minX + 4), v.maxX - size.width - 4)
+    var y = ball.minY - size.height + 6
+    if y < v.minY + 4 { y = ball.maxY - 6 }
+    toastPanel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
   }
 
   // MARK: - Composer
@@ -680,10 +795,16 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     composerPanel = makePanel(size: NSSize(width: 680, height: 160), activating: true, key: true)
     let view = ComposerView(model: model, state: composerState,
                             onSubmit: { [weak self] text, follow in
+                              self?.composerState.text = ""
                               self?.closeComposer(restore: true)
                               self?.submit(text, followUp: follow)
                             },
-                            onClose: { [weak self] in self?.closeComposer(restore: true) })
+                            onClose: { [weak self] in self?.closeComposer(restore: true) },
+                            onVoice: { [weak self] follow in
+                              guard let self else { return }
+                              self.closeComposer(restore: false)
+                              if let follow { self.startVoiceFollowUp(follow) } else { self.voicePhase = .pending; self.startVoice() }
+                            })
     composerPanel.contentView = NSHostingView(rootView: view)
   }
 
@@ -694,8 +815,9 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     model.toast = nil
     let front = NSWorkspace.shared.frontmostApplication
     if front?.bundleIdentifier != Bundle.main.bundleIdentifier { previousApp = front }
+    // Keep an unsent draft if it's for the same conversation.
+    if composerState.followUp != followUp { composerState.text = "" }
     composerState.followUp = followUp
-    composerState.text = ""
     composerState.focusToken += 1
     let host = composerPanel.contentView!
     let size = host.fittingSize
@@ -755,9 +877,24 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
 
   func clearHistory() {
     let active = Set(model.jobs.filter { $0.status.isActive }.map(\.conversationId))
+    for c in model.conversations where !active.contains(c.id) {
+      service.discardSession(c.id)
+      if let sid = c.agentSessionId { service.retire(c.agent, sid) }
+    }
     model.jobs.removeAll { !$0.status.isActive }
     model.conversations.removeAll { !active.contains($0.id) }
     hideBubble()
+    service.runCleanup(force: true)
+  }
+
+  func cleanUpNow() {
+    let n = service.runCleanup(force: true)
+    model.showToast(n == 0 ? "Nothing to clean up" : "Archived \(n) quick question\(n == 1 ? "" : "s")")
+  }
+
+  func toggleKeep(_ id: UUID) {
+    model.updateConversation(id) { $0.keep = !($0.keep ?? false) }
+    model.showToast(model.conversation(id)?.keep == true ? "Kept: won't be auto-cleaned" : "Can be auto-cleaned")
   }
 
   func markAllRead() {

@@ -92,6 +92,10 @@ final class LineReader {
   }
 }
 
+extension CGRect {
+  var area: CGFloat { isNull || isEmpty ? 0 : width * height }
+}
+
 extension NSScreen {
   static var withMouse: NSScreen {
     let p = NSEvent.mouseLocation

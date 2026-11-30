@@ -68,6 +68,36 @@ Every style shows status the same way: the glow and rim change colour while list
 
 Popups (the answer bubble, text box and labels) close when you click anywhere else. A pinned bubble stays open.
 
+## Following up by voice
+
+- In an answer bubble, click the **mic** next to Follow up and speak.
+- In the follow-up box, click the mic, or click the ball.
+- Or right-click → Conversations → a conversation → **Continue by voice**.
+
+The listening label says "Follow-up" while you speak, and the answer continues the same conversation.
+
+## Voice: Wispr Flow or Apple
+
+If you chose Wispr Flow but it isn't running or signed in, tama uses Apple's on-device speech instead and shows a small **amber "!" badge** on the ball. Hover over the ball, or open Right-click → Voice, to see why. The badge goes away by itself a few seconds after Wispr Flow is running again. If Wispr returns nothing twice in a row, tama also switches to Apple speech until a Wispr capture works.
+
+## Moving the ball
+
+Drag the ball anywhere: it snaps to the nearest side edge of that screen. You can also pick **Right-click → Appearance → Position** (left or right edge; top, middle or bottom). The position is remembered per display, so it comes back to the same place after a restart or after you unplug and replug a monitor.
+
+## Auto-clean
+
+One-off questions, like "What's the capital of Peru?", are archived a day after you last used them. Their conversation is also deleted from the agent (Kiro or Codex), so it doesn't pile up on your Mac.
+
+tama keeps a conversation if any of these is true:
+- It has follow-ups.
+- It used Full access, a work profile, or a Kiro agent or workflow.
+- The agent changed something.
+- It mentions files, projects or code.
+- You haven't read the answer yet.
+- You chose **Keep**.
+
+Archived conversations stay under **Conversations → Archived** for 30 days. Continuing one starts a fresh agent session with a short recap. Turn this off with **Conversations → Auto-clean quick questions**, or run it now with **Clean up now**.
+
 ## Sending several requests
 
 - Each voice request, and each request typed from a double-click, starts a **new conversation**. New conversations run side by side, up to 3 at a time.

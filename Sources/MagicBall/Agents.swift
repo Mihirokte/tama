@@ -123,6 +123,8 @@ final class KiroSession {
   private weak var service: AgentService?
   private var conn: AcpConnection?
   private(set) var sessionId: String?
+  /// True when the agent has none of this conversation's history (new, or a lost/archived session).
+  private(set) var startedFresh = false
   private(set) var state: State = .starting
   private var readyWaiters: [(String?) -> Void] = []
   private var toolKinds: [String: String] = [:]
@@ -157,6 +159,8 @@ final class KiroSession {
     if conv.agentSessionId == nil, let spare = service.takeSpareKiro() {
       attach(spare.conn)
       sessionId = spare.sessionId
+      startedFresh = true
+      service.unretire(spare.sessionId)
       service.model.updateConversation(conversationId) { $0.agentSessionId = spare.sessionId }
       log("kiro: conversation \(conversationId.uuidString.prefix(8)) took warm session \(spare.sessionId.prefix(12))")
       applyMode(then: finishSetup)
@@ -173,7 +177,8 @@ final class KiroSession {
           guard let self else { return }
           self.loading = false
           if err == nil { self.sessionId = existing; log("kiro: resumed session \(existing.prefix(12))"); self.applyMode(then: self.finishSetup); return }
-          log("kiro: session/load failed (\(err!)), starting a new session")
+          log("kiro: session/load failed (\(err!)), starting a new session with a recap")
+          service.retire(.kiro, existing)
           self.newSession(conn, cwd: conv.cwd)
         }
       } else {
@@ -187,6 +192,7 @@ final class KiroSession {
       guard let self, let service = self.service else { return }
       guard let sid = result?["sessionId"]?.value as? String else { return self.finishSetup(err ?? "No session id") }
       self.sessionId = sid
+      self.startedFresh = true
       let modes = AcpParser.modes(from: result)
       if !modes.isEmpty { service.model.kiroModes = modes }
       service.model.updateConversation(self.conversationId) { $0.agentSessionId = sid }
@@ -195,7 +201,7 @@ final class KiroSession {
   }
 
   private func applyMode(then done: @escaping (String?) -> Void) {
-    guard let service, let mode = service.model.settings.kiroMode, let sid = sessionId, let conn else { return done(nil) }
+    guard let service, let mode = service.model.conversation(conversationId)?.agentMode, let sid = sessionId, let conn else { return done(nil) }
     conn.request("session/set_config_option", ["sessionId": sid, "configId": "mode", "value": mode]) { _, err in
       if let err { log("kiro: set mode \(mode) failed: \(err)") }
       done(nil)  // a failed mode switch should not block the request
@@ -226,6 +232,9 @@ final class KiroSession {
       guard sid == sessionId else { return }
       toolKinds[id] = kind
       if let job = currentJob { service.model.activity[job] = title }
+      if ApprovalPolicy.classify(kind: kind, title: title) != .read {
+        service.model.updateConversation(conversationId) { $0.tookActions = true }
+      }
     case let .commands(_, commands):
       service.model.agentCommands[.kiro] = commands
     case let .permission(requestId, sid, toolCallId, title, kind, options):
@@ -247,6 +256,7 @@ final class KiroSession {
   func prompt(job: UUID, text: String) {
     guard let conn, let sid = sessionId, let service else { return }
     currentJob = job
+    startedFresh = false
     conn.request("session/prompt", ["sessionId": sid, "prompt": [["type": "text", "text": text]]]) { [weak self] result, err in
       guard let self else { return }
       self.currentJob = nil
@@ -347,6 +357,12 @@ final class AgentService {
   private var spareStarting = false
   private var permissionHandlers: [String: (Bool, Bool, Bool) -> Void] = [:]
   private var lastSubmit: (text: String, at: Date)?
+  /// Conversations whose sessions are being deleted right now.
+  private(set) var retiring: Set<UUID> = []
+  private var cleaning = false
+  private var lastSweep: Date?
+  /// Conversations shown in the bubble or the composer; never cleaned while open.
+  var openConversations: () -> Set<UUID> = { [] }
   private var reaper: Timer?
   /// Called when a job needs the user's attention or finishes.
   var onAttention: (UUID) -> Void = { _ in }
@@ -369,15 +385,25 @@ final class AgentService {
   func submit(_ rawText: String, followUp conversationId: UUID? = nil) -> SubmitResult {
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return .empty }
-    if Dedupe.isDuplicate(text, last: lastSubmit, now: Date()) { log("submit: duplicate ignored"); return .duplicate }
-    lastSubmit = (text, Date())
+    // Same text to the same conversation within 2 s is an accidental repeat.
+    let key = (conversationId?.uuidString ?? "new") + "\u{1}" + text
+    if Dedupe.isDuplicate(key, last: lastSubmit, now: Date()) { log("submit: duplicate ignored"); return .duplicate }
+    lastSubmit = (key, Date())
 
     var conv: Conversation
-    if let id = conversationId, let existing = model.conversation(id) {
+    if let id = conversationId {
+      guard var existing = model.conversation(id) else { return .unavailable("That conversation no longer exists") }
+      if existing.archivedAt != nil || retiring.contains(id) {
+        // Its agent session was deleted: continue in a fresh one, with a recap.
+        model.updateConversation(id) { $0.archivedAt = nil; $0.agentSessionId = nil }
+        existing.archivedAt = nil; existing.agentSessionId = nil
+        log("submit: reopening archived conversation \(id.uuidString.prefix(8))")
+      }
       conv = existing
     } else {
       let s = model.settings
       conv = Conversation(title: Conversation.title(from: text), agent: s.agent, profileId: s.profileId, access: s.access, cwd: scratchDir)
+      conv.agentMode = s.agent == .kiro ? s.kiroMode : nil
       model.conversations.append(conv)
     }
     guard let status = model.agentStatus[conv.agent], status.path != nil else {
@@ -403,8 +429,7 @@ final class AgentService {
   private func start(_ jobId: UUID) {
     guard let job = model.job(jobId), let conv = model.conversation(job.conversationId) else { return }
     model.updateJob(jobId) { $0.status = .running; $0.startedAt = Date() }
-    let isFirst = model.jobs.filter { $0.conversationId == conv.id && $0.id != jobId && $0.status != .cancelled }.isEmpty
-    let prompt = buildPrompt(job.prompt, conversation: conv, first: isFirst)
+    let earlier = model.jobs.filter { $0.conversationId == conv.id && $0.id != jobId && $0.status == .done && $0.createdAt < job.createdAt }
 
     switch conv.agent {
     case .kiro:
@@ -417,20 +442,29 @@ final class AgentService {
         guard let self, let session else { return }
         guard self.model.job(jobId)?.status == .running else { return }  // cancelled while starting
         if let err { self.kiroSessions[conv.id] = nil; self.finish(jobId, status: .failed, error: err); return }
-        session.prompt(job: jobId, text: prompt)
+        let latest = self.model.conversation(conv.id) ?? conv
+        session.prompt(job: jobId, text: self.buildPrompt(job.prompt, conversation: latest, fresh: session.startedFresh, earlier: earlier))
       }
     case .codex:
       guard let status = model.agentStatus[.codex], let path = status.path else { return finish(jobId, status: .failed, error: "Codex is not installed") }
       let run = CodexRun(jobId: jobId, service: self)
       codexRuns[jobId] = run
+      let prompt = buildPrompt(job.prompt, conversation: conv, fresh: conv.agentSessionId == nil, earlier: earlier)
       run.start(path: path, env: status.environment, conversation: conv, prompt: prompt)
     }
   }
 
   /// Slash commands go to the agent unchanged; everything else gets context.
-  private func buildPrompt(_ text: String, conversation: Conversation, first: Bool) -> String {
+  /// `fresh`: the agent session has none of this conversation yet. If there
+  /// are earlier exchanges (an archived or lost session), a short recap goes first.
+  private func buildPrompt(_ text: String, conversation: Conversation, fresh: Bool, earlier: [Job]) -> String {
     if text.hasPrefix("/") { return text }
     var parts: [String] = []
+    let first = fresh
+    if fresh, !earlier.isEmpty {
+      let recap = earlier.suffix(3).map { "User: \($0.prompt.prefix(400))\nYou: \($0.answer.prefix(600))" }.joined(separator: "\n\n")
+      parts.append("Earlier in this conversation (your previous session was closed):\n\n\(recap)")
+    }
     if first {
       let profile = model.profiles.first { $0.id == conversation.profileId } ?? model.currentProfile
       parts.append(profile.instructions)
@@ -498,6 +532,7 @@ final class AgentService {
       if let jobId { model.activity[jobId] = "Blocked: \(title)" }
       respond(false, false, false)
     case let .ask(reason):
+      model.updateConversation(conversationId) { $0.tookActions = true }
       guard let jobId else { respond(false, false, true); return }
       let request = ApprovalRequest(id: UUID().uuidString, jobId: jobId, title: title, reason: reason)
       permissionHandlers[request.id] = respond
@@ -562,6 +597,8 @@ final class AgentService {
         let modes = AcpParser.modes(from: result)
         if !modes.isEmpty { self.model.kiroModes = modes }
         self.spare = (conn, sid)
+        // An unused spare is deleted at the next cleanup (e.g. after quit) unless a conversation takes it.
+        self.retire(.kiro, sid)
         log(String(format: "kiro: warm session ready in %.1fs", Date().timeIntervalSince(started)))
       }
     }
@@ -588,6 +625,106 @@ final class AgentService {
       kiroSessions[id] = nil
     }
     if spare == nil { warmKiro() }
+    if lastSweep.map({ Date().timeIntervalSince($0) > 1800 }) ?? true { runCleanup() }
+  }
+
+  /// Closes and unregisters a conversation's Kiro process.
+  func discardSession(_ conversationId: UUID) {
+    kiroSessions.removeValue(forKey: conversationId)?.close()
+  }
+
+  // MARK: cleanup
+
+  func retire(_ agent: AgentKind, _ sessionId: String) {
+    guard !model.retired.contains(where: { $0.sessionId == sessionId }) else { return }
+    model.retired.append(RetiredSession(agent: agent, sessionId: sessionId))
+  }
+
+  func unretire(_ sessionId: String) { model.retired.removeAll { $0.sessionId == sessionId } }
+
+  /// Archives one-off questions idle for a day and deletes their agent
+  /// sessions; also finishes any deletions left over from before.
+  @discardableResult
+  func runCleanup(force: Bool = false) -> Int {
+    let now = Date()
+    if let last = lastSweep, now < last, !force { log("cleanup: clock went backwards; skipping"); return 0 }
+    lastSweep = now
+    var count = 0
+    if model.settings.autoClean || force {
+      let open = openConversations()
+      let items = model.conversations.map { c in
+        CleanupPlanner.Item(conversationId: c.id, lifespan: model.lifespan(c).lifespan, lastActivity: model.lastActivity(c),
+                            active: model.jobs.contains { $0.conversationId == c.id && $0.status.isActive } || codexRuns.values.contains { model.job($0.jobId)?.conversationId == c.id },
+                            open: open.contains(c.id), archived: c.archivedAt != nil,
+                            unread: model.jobs.contains { $0.conversationId == c.id && $0.status.isFinished && !$0.read })
+      }
+      for id in CleanupPlanner.due(items, now: now, policy: .init()) {
+        guard let c = model.conversation(id) else { continue }
+        if let sid = c.agentSessionId {
+          if kiroSessions[id]?.currentJob != nil { continue }  // re-checked: became busy
+          discardSession(id)
+          retire(c.agent, sid)
+        }
+        model.updateConversation(id) { $0.archivedAt = now; $0.agentSessionId = nil }
+        log("cleanup: archived \(id.uuidString.prefix(8)) (\(model.lifespan(c).reason))")
+        count += 1
+      }
+      // Archived conversations are dropped from tama's history after 30 days.
+      let old = Set(model.conversations.filter { ($0.archivedAt.map { now.timeIntervalSince($0) > 30 * 86400 }) ?? false }.map(\.id))
+      if !old.isEmpty {
+        model.conversations.removeAll { old.contains($0.id) }
+        model.jobs.removeAll { old.contains($0.conversationId) }
+      }
+    }
+    model.saveNow()  // tombstones on disk before any delete runs
+    deleteRetired()
+    return count
+  }
+
+  /// Deletes retired agent sessions: only ids tama stored, one short-lived
+  /// connection per batch, "not found" counts as done, at most 5 tries each.
+  private func deleteRetired() {
+    guard !cleaning else { return }
+    let spareId = spare?.sessionId
+    let todo = model.retired.filter { $0.sessionId != spareId && $0.attempts < 5 }
+    guard !todo.isEmpty else { return }
+    cleaning = true
+    let kiro = todo.filter { $0.agent == .kiro }, codex = todo.filter { $0.agent == .codex }
+    let group = DispatchGroup()
+    for r in codex {
+      guard let path = model.agentStatus[.codex]?.path, UUID(uuidString: r.sessionId) != nil else { finishRetire(r, ok: r.attempts >= 4); continue }
+      group.enter()
+      runQuick(path, ["delete", "--force", r.sessionId], env: model.agentStatus[.codex]?.environment ?? [:]) { [weak self] code, out in
+        let gone = code == 0 || out.lowercased().contains("not found") || out.lowercased().contains("no session")
+        self?.finishRetire(r, ok: gone)
+        log("cleanup: codex session \(r.sessionId.prefix(8)) \(gone ? "deleted" : "delete failed: \(out.prefix(120))")")
+        group.leave()
+      }
+    }
+    if !kiro.isEmpty, let conn = newKiroConnection() {
+      group.enter()
+      AgentService.initialize(conn) { [weak self] err in
+        guard let self else { conn.terminate(); group.leave(); return }
+        if let err { log("cleanup: kiro unavailable (\(err))"); kiro.forEach { self.finishRetire($0, ok: false) }; conn.terminate(); group.leave(); return }
+        func next(_ i: Int) {
+          guard i < kiro.count else { conn.terminate(); group.leave(); return }
+          let r = kiro[i]
+          conn.request("session/delete", ["sessionId": r.sessionId]) { _, err in
+            let gone = err == nil || (err ?? "").lowercased().contains("not found")
+            self.finishRetire(r, ok: gone)
+            log("cleanup: kiro session \(r.sessionId.prefix(16)) \(gone ? "deleted" : "delete failed: \(err ?? "")")")
+            next(i + 1)
+          }
+        }
+        next(0)
+      }
+    }
+    group.notify(queue: .main) { [weak self] in self?.cleaning = false; self?.model.saveNow() }
+  }
+
+  private func finishRetire(_ r: RetiredSession, ok: Bool) {
+    if ok { model.retired.removeAll { $0.sessionId == r.sessionId } }
+    else if let i = model.retired.firstIndex(where: { $0.sessionId == r.sessionId }) { model.retired[i].attempts += 1 }
   }
 
   func shutdown() {
