@@ -71,3 +71,9 @@ Live runs with Kiro and the real memory files on this Mac:
 | 3 | "Write a Python script to back up my notes", then Write it now | Asked first (readiness 55%), then wrote the final prompt on request. |
 
 The first version skipped questions entirely, because memory filled so much in. Short tasks now must get at least one round of questions.
+
+## Click lock and voice default (2026-12-03)
+
+- `ClickPolicy` and `DictionaryFix` unit tests: 37 tests pass in total.
+- Live run: during a running Kiro task, a plain click started nothing. ⌃-click started a new capture with Apple speech, and Wispr Flow's bar didn't open.
+- Wispr mode now holds focus for at most 2 s after stop. The log showed it pulling focus back about 12 s after a stop while the user switched apps.

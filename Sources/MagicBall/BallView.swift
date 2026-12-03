@@ -146,8 +146,9 @@ private func renderImage(size: CGSize, scale: CGFloat = 3, _ draw: (CGContext) -
 /// the sphere; halo, shading, highlight and rim are shared. Mouse handling
 /// distinguishes click, double-click, right-click, hover and drag.
 final class BallView: NSView {
-  var onClick: () -> Void = {}
-  var onDoubleClick: () -> Void = {}
+  /// `control` is true for ⌃-click: start a new conversation even while busy.
+  var onClick: (_ control: Bool) -> Void = { _ in }
+  var onDoubleClick: (_ control: Bool) -> Void = { _ in }
   var onMenu: (NSEvent) -> Void = { _ in }
   var onDragEnded: () -> Void = {}
   var onHover: (Bool) -> Void = { _ in }
@@ -671,7 +672,6 @@ final class BallView: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   override func mouseDown(with event: NSEvent) {
-    if event.modifierFlags.contains(.control) { onMenu(event); return }
     mouseDownAt = NSEvent.mouseLocation
     windowOriginAtDown = window?.frame.origin
     dragged = false
@@ -690,7 +690,8 @@ final class BallView: NSView {
     guard mouseDownAt != nil else { return }
     if dragged { onDragEnded(); return }
     if event.modifierFlags.contains(.option) { onOptionClick(); return }
-    if event.clickCount >= 2 { onDoubleClick() } else { onClick() }
+    let control = event.modifierFlags.contains(.control)
+    if event.clickCount >= 2 { onDoubleClick(control) } else { onClick(control) }
   }
 
   override func rightMouseDown(with event: NSEvent) { onMenu(event) }

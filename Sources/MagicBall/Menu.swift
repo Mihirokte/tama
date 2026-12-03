@@ -231,7 +231,8 @@ final class MenuBuilder: NSObject {
   private func voiceMenu() -> NSMenu {
     let m = NSMenu(); m.autoenablesItems = false
     for v in VoiceEngineKind.allCases {
-      let i = item(v.displayName, icon: v == .wispr ? "w.circle" : "apple.logo") { [model] in model.settings.voice = v }
+      let label = v == .wispr ? "Wispr Flow (uses Wispr's own dictation bar)" : "Apple on-device (uses your Wispr dictionary words)"
+      let i = item(label, icon: v == .wispr ? "w.circle" : "apple.logo") { [c] in c.model.settings.voice = v; c.refreshVoiceWarning() }
       i.state = model.settings.voice == v ? .on : .off
       if v == .wispr, !WisprEngine.isInstalled { i.isEnabled = false; i.title += " — not installed" }
       m.addItem(i)

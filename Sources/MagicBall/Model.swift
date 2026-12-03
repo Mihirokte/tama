@@ -26,7 +26,11 @@ struct Settings: Codable, Equatable {
   var agent: AgentKind = .kiro
   var access: AccessMode = .readOnly
   var kiroMode: String?
-  var voice: VoiceEngineKind = FileManager.default.fileExists(atPath: "/Applications/Wispr Flow.app") ? .wispr : .apple
+  /// Apple on-device by default: it doesn't start Wispr Flow's dictation bar,
+  /// so it can't collide with the user's own Wispr (fn) dictation.
+  var voice: VoiceEngineKind = .apple
+  /// One-time move of existing Wispr users to Apple speech (v1.2).
+  var voiceMigrated = false
   var slashCommands = true
   var stopOnSilence = true
   var ballOrigin: CGPoint?
@@ -56,6 +60,8 @@ struct Settings: Codable, Equatable {
     access = try c.decodeIfPresent(AccessMode.self, forKey: .access) ?? d.access
     kiroMode = try c.decodeIfPresent(String.self, forKey: .kiroMode)
     voice = try c.decodeIfPresent(VoiceEngineKind.self, forKey: .voice) ?? d.voice
+    voiceMigrated = try c.decodeIfPresent(Bool.self, forKey: .voiceMigrated) ?? false
+    if !voiceMigrated { voice = .apple; voiceMigrated = true }
     slashCommands = try c.decodeIfPresent(Bool.self, forKey: .slashCommands) ?? d.slashCommands
     stopOnSilence = try c.decodeIfPresent(Bool.self, forKey: .stopOnSilence) ?? d.stopOnSilence
     ballOrigin = try c.decodeIfPresent(CGPoint.self, forKey: .ballOrigin)

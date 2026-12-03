@@ -217,6 +217,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       log("debug: \(action)")
       switch action {
       case "click": self.ballClicked()
+      case "ctrlclick": self.ballClicked(control: true)
       case "doubleclick": self.ballDoubleClicked()
       case let a where a.hasPrefix("submit:"): self.submit(String(a.dropFirst(7)), followUp: nil)
       case let a where a.hasPrefix("followup:"):
@@ -373,8 +374,8 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
 
     lastAppearance = nil
     applyAppearance()
-    ballView.onClick = { [weak self] in self?.ballClicked() }
-    ballView.onDoubleClick = { [weak self] in self?.ballDoubleClicked() }
+    ballView.onClick = { [weak self] control in self?.ballClicked(control: control) }
+    ballView.onDoubleClick = { [weak self] control in self?.ballDoubleClicked(control: control) }
     ballView.onMenu = { [weak self] e in self?.showMenu(e) }
     ballView.onDragEnded = { [weak self] in self?.snapBall(animated: true) }
     ballView.onOptionClick = { [weak self] in self?.togglePromptMode() }
@@ -403,7 +404,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     var s = (model.settings.promptMode ? "✎ Prompt creator · " : "") + "\(model.settings.agent.displayName) · \(model.currentProfile.name) · \(model.settings.access.displayName) · \(model.settings.voice.displayName)"
     if active > 0 { s += "\n\(active) running" }
     if let w = model.voiceWarning { s += "\n⚠︎ \(w)" }
-    s += "\nClick: talk · Double-click: type · ⌥-click: prompt creator · Right-click: menu"
+    s += "\nClick: talk · Double-click: type · ⌃-click: new while busy · ⌥-click: prompt creator · Right-click: menu"
     return s
   }
 
@@ -510,9 +511,25 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
 
   // MARK: - Gestures
 
-  private func ballClicked() {
+  /// An agent is working (queued, running or waiting for approval).
+  private var agentBusy: Bool { model.jobs.contains { $0.status.isActive } }
+
+  /// While busy, a plain click shows what's in progress instead of starting a new request.
+  private func showBusy() {
+    if let j = model.jobs.filter({ $0.status.isActive }).max(by: { $0.createdAt < $1.createdAt }) { showBubble(j.id, force: true) }
+    model.showToast("Still working. ⌃-click the ball to ask something new.", seconds: 3)
+  }
+
+  private func ballClicked(control: Bool = false) {
     switch voicePhase {
     case .idle:
+      if ClickPolicy.action(agentBusy: agentBusy, control: control) == .showBusy {
+        pendingBusy?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.pendingBusy = nil; self?.showBusy() }
+        pendingBusy = work  // wait: a double-click is handled on its own
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+        return
+      }
       voicePhase = .pending
       let work = DispatchWorkItem { [weak self] in self?.startVoice() }
       pendingStart = work
@@ -532,8 +549,14 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
   }
 
   private var pendingStop: DispatchWorkItem?
+  private var pendingBusy: DispatchWorkItem?
 
-  private func ballDoubleClicked() {
+  private func ballDoubleClicked(control: Bool = false) {
+    pendingBusy?.cancel(); pendingBusy = nil
+    if voicePhase == .idle || voicePhase == .pending, ClickPolicy.action(agentBusy: agentBusy, control: control) == .showBusy {
+      pendingStart?.cancel(); pendingStart = nil; voicePhase = .idle
+      showBusy(); return
+    }
     pendingStart?.cancel(); pendingStart = nil
     pendingStop?.cancel(); pendingStop = nil
     if voicePhase == .starting || voicePhase == .listening {

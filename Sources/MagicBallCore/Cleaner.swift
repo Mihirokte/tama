@@ -166,6 +166,30 @@ public enum VoiceRouter {
   }
 }
 
+/// What a click on the ball does. While an agent is working, a plain click
+/// doesn't start a new request (it shows the work in progress); ⌃-click
+/// always starts a new conversation.
+public enum ClickPolicy {
+  public enum Action: Equatable, Sendable { case startNew, showBusy }
+  public static func action(agentBusy: Bool, control: Bool) -> Action {
+    control || !agentBusy ? .startNew : .showBusy
+  }
+}
+
+/// Applies the user's Wispr Flow dictionary ("phrase → replacement") to a
+/// transcript, whole words, case-insensitive.
+public enum DictionaryFix {
+  public static func apply(_ text: String, _ entries: [(phrase: String, replacement: String)]) -> String {
+    var out = text
+    for e in entries where !e.phrase.isEmpty && !e.replacement.isEmpty && e.phrase != e.replacement {
+      let pattern = "(?<![\\w])" + NSRegularExpression.escapedPattern(for: e.phrase) + "(?![\\w])"
+      guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+      out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: e.replacement))
+    }
+    return out
+  }
+}
+
 /// Keeps the ball's saved position meaningful across display changes: stores
 /// which edge and how far up that edge, as a fraction of the screen height.
 public struct BallPlacement: Codable, Equatable, Sendable {

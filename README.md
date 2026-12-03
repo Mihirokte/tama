@@ -43,6 +43,7 @@ Click to speak. Double-click to type. Never switch windows.
 | **Click** | Talk. Wispr Flow (if installed) or Apple's on-device speech turns your voice into a request. |
 | **Double-click** | A clean text box in the middle of the screen. Type `/` for commands. |
 | **⌥-click** | Prompt creator: describe a task, answer a few questions, get a ready-to-paste prompt for any AI agent. |
+| **⌃-click** | Ask something new while an agent is still working (a plain click just shows progress). |
 | **Right-click** | Conversations, agent, profile, access mode, voice engine, ball style, size. |
 | **Answers** | Appear in a bubble next to the ball. Follow up, copy, pin or stop. |
 

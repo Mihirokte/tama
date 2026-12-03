@@ -114,6 +114,20 @@ final class VoiceRouterTests: XCTestCase {
   }
 }
 
+final class ClickAndDictionaryTests: XCTestCase {
+  func testClickLock() {
+    XCTAssertEqual(ClickPolicy.action(agentBusy: false, control: false), .startNew)
+    XCTAssertEqual(ClickPolicy.action(agentBusy: true, control: false), .showBusy)
+    XCTAssertEqual(ClickPolicy.action(agentBusy: true, control: true), .startNew)
+  }
+
+  func testDictionary() {
+    let d = [(phrase: "tamma", replacement: "tama"), (phrase: "kiro cli", replacement: "kiro-cli"), (phrase: "x", replacement: "")]
+    XCTAssertEqual(DictionaryFix.apply("Open Tamma and run kiro CLI", d), "Open tama and run kiro-cli")
+    XCTAssertEqual(DictionaryFix.apply("tammany hall", d), "tammany hall")
+  }
+}
+
 final class BallPlacementTests: XCTestCase {
   let screen = (x: 0.0, y: 0.0, w: 1440.0, h: 875.0)
   func testRoundTripAndEdges() {

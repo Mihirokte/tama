@@ -97,7 +97,15 @@ Finished prompt sessions count as quick conversations: auto-clean archives them 
 
 The listening label says "Follow-up" while you speak, and the answer continues the same conversation.
 
+## While tama is working
+
+While an agent is working, a plain click on the ball doesn't start anything new. It shows what's in progress, so a stray click can't mix up answers. To ask something new anyway, **⌃-click** (talk) or **⌃-double-click** (type). Right-click still opens the menu.
+
 ## Voice: Wispr Flow or Apple
+
+By default tama uses **Apple on-device speech**, its own recorder. It never starts Wispr Flow's dictation bar, so it can't get mixed up with your own fn-key Wispr dictation. It still uses your Wispr Flow dictionary: your custom words help recognition, and your replacements are applied to what you said. It stops by itself after a short pause, so you don't have to click again.
+
+You can still choose **Wispr Flow** in Right-click → Voice. That mode drives Wispr's own dictation bar.
 
 If you chose Wispr Flow but it isn't running or signed in, tama uses Apple's on-device speech instead and shows a small **amber "!" badge** on the ball. Hover over the ball, or open Right-click → Voice, to see why. The badge goes away by itself a few seconds after Wispr Flow is running again. If Wispr returns nothing twice in a row, tama also switches to Apple speech until a Wispr capture works.
 

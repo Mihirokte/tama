@@ -159,6 +159,8 @@ final class WisprEngine: SpeechEngine {
     // leaving it listening. Keep at least 0.8 s between the two.
     let wait = max(0, 0.8 - Date().timeIntervalSince(startedAt))
     DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.open("stop-hands-free") }
+    // Hold focus just long enough for Wispr's paste; after that, never pull the user back.
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait + 2.0) { [weak self] in if self?.generation == gen { self?.guardingFocus = false } }
     poll(gen: gen, stoppedAt: stoppedAt, lastText: "", stableSince: nil) { [weak self] result in
       guard let self, gen == self.generation else { return }
       self.cleanUp()
@@ -240,6 +242,19 @@ final class WisprEngine: SpeechEngine {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.waitForPaste(until: until, stoppedAt: stoppedAt, then) }
   }
 
+  /// The user's Wispr Flow dictionary (custom words and replacements), read-only.
+  static func dictionary() -> [(phrase: String, replacement: String)] {
+    guard FileManager.default.fileExists(atPath: dbPath) else { return [] }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    p.arguments = ["-readonly", "-json", dbPath, "select phrase, coalesce(replacement,'') as replacement from Dictionary where isDeleted = 0 and isSnippet = 0 order by frequencyUsed desc limit 200"]
+    let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+    guard (try? p.run()) != nil else { return [] }
+    let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+    let rows = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+    return rows.compactMap { r in (r["phrase"] as? String).map { ($0, r["replacement"] as? String ?? "") } }
+  }
+
   struct HistoryRow { var status: String; var text: String; var app: String }
 
   /// Newest Wispr History row at or after `since`. Read-only.
@@ -281,6 +296,8 @@ final class AppleSpeechEngine: SpeechEngine {
   private var silenceTimer: Timer?
   private var running = false
   private var recognitionError: String?
+  /// Words from the user's Wispr Flow dictionary: hints for recognition, fixes after.
+  private var dictionary: [(phrase: String, replacement: String)] = []
   /// Bumped by stop/cancel, so a permission prompt answered later can't start the mic.
   private var token = 0
   var onAutoStop: (() -> Void)?
@@ -314,6 +331,8 @@ final class AppleSpeechEngine: SpeechEngine {
     let req = SFSpeechAudioBufferRecognitionRequest()
     req.shouldReportPartialResults = true
     req.requiresOnDeviceRecognition = true  // audio never leaves the Mac
+    dictionary = WisprEngine.dictionary()
+    req.contextualStrings = Array(dictionary.flatMap { [$0.phrase, $0.replacement].filter { !$0.isEmpty } }.prefix(100))
     recognitionError = nil
     request = req
     let input = audio.inputNode
@@ -369,7 +388,7 @@ final class AppleSpeechEngine: SpeechEngine {
     // Let the recogniser finish the last words.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
       task?.finish(); task = nil
-      let text = latest.trimmingCharacters(in: .whitespacesAndNewlines)
+      let text = DictionaryFix.apply(latest.trimmingCharacters(in: .whitespacesAndNewlines), dictionary)
       log(String(format: "apple: final %.2fs after stop, %d chars", Date().timeIntervalSince(stoppedAt), text.count))
       if text.isEmpty, let err = recognitionError { return done(.failure(.failed("Speech recognition failed: \(err)"))) }
       done(text.isEmpty ? .failure(.nothingHeard) : .success(text))
