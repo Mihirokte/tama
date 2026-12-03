@@ -13,6 +13,7 @@ final class MenuBuilder: NSObject {
     let m = NSMenu()
     m.autoenablesItems = false
     m.addItem(item("New conversation…", icon: "plus.bubble") { [c] in c.newConversation() })
+    m.addItem(toggle("Prompt creator (⌥-click the ball)", icon: "pencil.and.outline", on: model.settings.promptMode) { [c] in c.togglePromptMode() })
     m.addItem(.separator())
     m.addItem(sub("Conversations", icon: "bubble.left.and.bubble.right", conversationsMenu()))
     m.addItem(sub("Agent", icon: "cpu", agentMenu(), detail: model.settings.agent.displayName))
@@ -20,6 +21,16 @@ final class MenuBuilder: NSObject {
     m.addItem(sub("Access", icon: model.settings.access == .readOnly ? "eye" : "bolt.fill", accessMenu(), detail: model.settings.access.displayName))
     m.addItem(sub("Voice", icon: model.voiceWarning == nil ? "waveform" : "exclamationmark.triangle", voiceMenu(), detail: model.voiceWarning == nil ? model.settings.voice.displayName : "Apple (Wispr unavailable)"))
     m.addItem(sub("Appearance", icon: "paintpalette", appearanceMenu(), detail: model.settings.skin.displayName))
+    let pm2 = NSMenu(); pm2.autoenablesItems = false
+    pm2.addItem(toggle("Use my agent memory files", icon: "brain", on: model.settings.promptUsesMemory) { [model] in model.settings.promptUsesMemory.toggle() })
+    pm2.addItem(item("Add memory folders…", icon: "folder.badge.plus") {
+      let url = MemoryScanner.extraSourcesURL
+      if !FileManager.default.fileExists(atPath: url.path) {
+        try? "# One folder or file per line. tama reads .md, .txt and .mdc files here, read-only, for the prompt creator.\n".write(to: url, atomically: true, encoding: .utf8)
+      }
+      NSWorkspace.shared.open(url)
+    })
+    m.addItem(sub("Prompt creator", icon: "pencil.and.outline", pm2))
     m.addItem(toggle("Slash commands", icon: "command", on: model.settings.slashCommands) { [model] in model.settings.slashCommands.toggle() })
     let active = model.jobs.filter { $0.status.isActive }
     if !active.isEmpty {

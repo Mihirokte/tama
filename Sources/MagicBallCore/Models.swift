@@ -108,6 +108,9 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
   public var agentMode: String?
   /// The agent did more than read (an edit, or a command that needed approval).
   public var tookActions: Bool?
+  /// "prompt" for the prompt creator; nil for a normal conversation.
+  public var kind: String?
+  public var isPromptCreator: Bool { kind == "prompt" }
 
   public init(id: UUID = UUID(), title: String, agent: AgentKind, profileId: String, access: AccessMode, cwd: String, createdAt: Date = Date()) {
     self.id = id; self.title = title; self.agent = agent; self.profileId = profileId

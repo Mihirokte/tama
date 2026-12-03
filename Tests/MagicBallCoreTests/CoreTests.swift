@@ -96,6 +96,8 @@ final class SlashCommandTests: XCTestCase {
     XCTAssertEqual(SlashCommands.parseBuiltin("/read"), .access(.readOnly))
     XCTAssertEqual(SlashCommands.parseBuiltin("/full"), .access(.full))
     XCTAssertEqual(SlashCommands.parseBuiltin("/doctor"), .doctor)
+    XCTAssertEqual(SlashCommands.parseBuiltin("/prompt"), .prompt(nil))
+    XCTAssertEqual(SlashCommands.parseBuiltin("/prompt fix the login bug"), .prompt("fix the login bug"))
     XCTAssertNil(SlashCommands.parseBuiltin("/kirocrew-research do x"))
     XCTAssertNil(SlashCommands.parseBuiltin("hello /new"))
     XCTAssertNil(SlashCommands.parseBuiltin("/agent nope"))

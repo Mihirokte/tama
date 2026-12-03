@@ -40,6 +40,10 @@ struct Settings: Codable, Equatable {
   var placement: BallPlacement?
   /// Archive one-off questions after a day and delete their agent sessions.
   var autoClean = true
+  /// Quick switch: new requests go to the prompt creator instead of the agent.
+  var promptMode = false
+  /// Prompt creator reads the user's agent memory files.
+  var promptUsesMemory = true
 
   init() {}
 
@@ -63,6 +67,8 @@ struct Settings: Codable, Equatable {
     ballSize = try c.decodeIfPresent(BallSize.self, forKey: .ballSize) ?? d.ballSize
     placement = try c.decodeIfPresent(BallPlacement.self, forKey: .placement)
     autoClean = try c.decodeIfPresent(Bool.self, forKey: .autoClean) ?? d.autoClean
+    promptMode = try c.decodeIfPresent(Bool.self, forKey: .promptMode) ?? d.promptMode
+    promptUsesMemory = try c.decodeIfPresent(Bool.self, forKey: .promptUsesMemory) ?? d.promptUsesMemory
   }
 }
 
@@ -213,6 +219,12 @@ final class AppModel: ObservableObject {
 
   func lifespan(_ conv: Conversation) -> ConversationClassifier.Verdict {
     let js = jobs.filter { $0.conversationId == conv.id }.sorted { $0.createdAt < $1.createdAt }
+    if conv.isPromptCreator {
+      // A delivered prompt was copied out; the interview itself needn't stay. Unfinished ones are kept.
+      if conv.keep == true { return .init(lifespan: .keep, reason: "pinned") }
+      let delivered = js.contains { if case .final = PromptCraft.parse($0.answer) { return true }; return false }
+      return delivered ? .init(lifespan: .ephemeral, reason: "prompt delivered") : .init(lifespan: .unsure, reason: "prompt in progress")
+    }
     return ConversationClassifier.classify(.init(
       prompts: js.map(\.prompt), answerLength: js.map(\.answer.count).max() ?? 0, profileId: conv.profileId,
       access: conv.access, usedAgentMode: conv.agentMode != nil, pinned: conv.keep == true,

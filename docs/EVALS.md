@@ -57,3 +57,17 @@ Three review agents read the code in parallel: voice (Codex GPT-6.2 Sol, high ef
 - A Wispr paste can still land in another app if focus changes in the very last moment of a capture.
 - A delete that fails 5 times is dropped from retries.
 - The classifier rules are English-only.
+
+## Prompt creator (2026-12-03)
+
+Unit tests (`PromptCraftTests`, 8): parsing questions and final prompts, the "done" cues ("it should be done by Friday" doesn't count), forcing the final prompt after 3 rounds, memory digest relevance and budget, and the must-ask rule. 35 tests pass in total.
+
+Live runs with Kiro and the real memory files on this Mac:
+
+| # | Scenario | Result |
+| - | - | - |
+| 1 | "I want to add a dark mode toggle to my portfolio site" | Scanned 45 memory files, used 5 in the brief. Round 1 at readiness 70%: three A/B questions. The first noticed from memory that a DAY/NIGHT toggle already exists in `~/projects/portfolio` and asked whether to build a new one or finish it. |
+| 2 | Answered "1 B, 2 A, 3 A" | Readiness 100%. A 4,159-character prompt (goal, behaviour, verification, local only) was copied to the clipboard automatically. |
+| 3 | "Write a Python script to back up my notes", then Write it now | Asked first (readiness 55%), then wrote the final prompt on request. |
+
+The first version skipped questions entirely, because memory filled so much in. Short tasks now must get at least one round of questions.

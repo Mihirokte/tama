@@ -382,7 +382,7 @@ final class AgentService {
 
   enum SubmitResult { case queued(UUID), duplicate, empty, unavailable(String) }
 
-  func submit(_ rawText: String, followUp conversationId: UUID? = nil) -> SubmitResult {
+  func submit(_ rawText: String, followUp conversationId: UUID? = nil, promptCreator: Bool? = nil) -> SubmitResult {
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return .empty }
     // Same text to the same conversation within 2 s is an accidental repeat.
@@ -404,6 +404,13 @@ final class AgentService {
       let s = model.settings
       conv = Conversation(title: Conversation.title(from: text), agent: s.agent, profileId: s.profileId, access: s.access, cwd: scratchDir)
       conv.agentMode = s.agent == .kiro ? s.kiroMode : nil
+      if promptCreator ?? s.promptMode {
+        // The prompt creator only reads and asks; it never does the task.
+        conv.kind = "prompt"
+        conv.access = .readOnly
+        conv.agentMode = nil
+        conv.title = "✎ " + conv.title
+      }
       model.conversations.append(conv)
     }
     guard let status = model.agentStatus[conv.agent], status.path != nil else {
@@ -458,6 +465,7 @@ final class AgentService {
   /// `fresh`: the agent session has none of this conversation yet. If there
   /// are earlier exchanges (an archived or lost session), a short recap goes first.
   private func buildPrompt(_ text: String, conversation: Conversation, fresh: Bool, earlier: [Job]) -> String {
+    if conversation.isPromptCreator { return promptCreatorPrompt(text, conversation: conversation, fresh: fresh, earlier: earlier) }
     if text.hasPrefix("/") { return text }
     var parts: [String] = []
     let first = fresh
@@ -477,6 +485,32 @@ final class AgentService {
     return parts.joined(separator: "\n\n")
   }
 
+  /// Prompt creator turns: the interview brief with memory on the first turn,
+  /// then the user's answers with the round count, forcing the final prompt
+  /// at the threshold.
+  private func promptCreatorPrompt(_ text: String, conversation: Conversation, fresh: Bool, earlier: [Job]) -> String {
+    let rounds = earlier.filter { if case .questions = PromptCraft.parse($0.answer) { return true }; return false }.count
+    let task = earlier.first?.prompt ?? text
+    var parts: [String] = []
+    if fresh {
+      var digest = "", others: [String] = []
+      if model.settings.promptUsesMemory {
+        let files = MemoryScanner.scan(codexHome: model.agentStatus[.codex]?.environment["CODEX_HOME"])
+        let d = PromptCraft.digest(task: earlier.map(\.prompt).joined(separator: "\n") + "\n" + text, files: files)
+        digest = d.text
+        others = files.map(\.path).filter { !d.used.contains($0) }
+        log("prompt: \(files.count) memory files, \(d.used.count) used in the brief")
+      }
+      parts.append(PromptCraft.firstPrompt(task: task, digest: digest, otherFiles: others))
+      if !earlier.isEmpty {
+        let recap = earlier.map { "User: \($0.prompt)\nYou: \($0.answer.prefix(1500))" }.joined(separator: "\n\n")
+        parts.append("The interview so far:\n\n\(recap)")
+      }
+    }
+    if !earlier.isEmpty { parts.append(PromptCraft.answerPrompt(text, roundsAsked: rounds)) }
+    return parts.joined(separator: "\n\n")
+  }
+
   // MARK: finish / cancel
 
   func finish(_ jobId: UUID, status: JobStatus, error: String?) {
@@ -488,6 +522,13 @@ final class AgentService {
     model.activity[jobId] = nil
     for approval in model.approvals where approval.jobId == jobId { resolve(approval.id, allow: false, always: false, cancelled: true) }
     codexRuns[jobId] = nil
+    if status == .done, let conv = model.conversation(job.conversationId), conv.isPromptCreator,
+       let answer = model.job(jobId)?.answer, case let .final(prompt) = PromptCraft.parse(answer) {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(prompt, forType: .string)
+      model.showToast("Prompt ready and copied. Paste it into your agent.", seconds: 5)
+      log("prompt: final prompt copied (\(prompt.count) chars)")
+    }
     log("job \(jobId.uuidString.prefix(8)) -> \(status.rawValue)\(error.map { ": \($0)" } ?? "")")
     model.flashBall(status == .done ? .success : (status == .failed ? .error : .idle))
     onAttention(jobId)

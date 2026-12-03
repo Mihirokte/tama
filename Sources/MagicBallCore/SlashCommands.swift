@@ -19,6 +19,8 @@ public enum BuiltinCommand: Equatable, Sendable {
   case access(AccessMode)
   case profile(String)
   case doctor
+  /// `/prompt` toggles prompt-creator mode; `/prompt <task>` starts one.
+  case prompt(String?)
   case help
 }
 
@@ -29,6 +31,7 @@ public enum SlashCommands {
     SlashCommand(name: "read", description: "Read-only access for the next requests", source: .builtin),
     SlashCommand(name: "full", description: "Full access for the next requests", source: .builtin),
     SlashCommand(name: "profile", description: "Switch profile: /profile <name>", source: .builtin),
+    SlashCommand(name: "prompt", description: "Prompt creator: interviews you, then writes a prompt for an AI agent", source: .builtin),
     SlashCommand(name: "doctor", description: "Check tama's setup and fix problems with an agent", source: .builtin),
     SlashCommand(name: "help", description: "List commands", source: .builtin),
   ]
@@ -51,6 +54,7 @@ public enum SlashCommands {
       guard let arg, !arg.isEmpty else { return nil }
       return .profile(arg)
     case "doctor": return .doctor
+    case "prompt": return .prompt(arg?.isEmpty == false ? arg : nil)
     case "help": return .help
     default: return nil
     }

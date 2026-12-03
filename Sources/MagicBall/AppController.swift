@@ -249,6 +249,8 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
           self.model.updateConversation(c.id) { $0.updatedAt = d; $0.createdAt = d }
           for j in self.model.jobs where j.conversationId == c.id { self.model.updateJob(j.id) { $0.createdAt = d; $0.finishedAt = d; $0.read = true } }
         }
+      case "promptmode": self.togglePromptMode()
+      case "finishprompt": if let c = self.model.conversations.max(by: { $0.updatedAt < $1.updatedAt }) { self.finishPrompt(c.id) }
       case "cleanup": log("debug: cleanup archived \(self.service.runCleanup(force: true))")
       case "voicefollowup": if let c = self.model.conversations.max(by: { $0.updatedAt < $1.updatedAt }) { self.startVoiceFollowUp(c.id) }
       case "warning": self.refreshVoiceWarning(); log("debug: warning=\(self.model.voiceWarning ?? "none") wispr=\(WisprEngine.state())")
@@ -375,6 +377,8 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     ballView.onDoubleClick = { [weak self] in self?.ballDoubleClicked() }
     ballView.onMenu = { [weak self] e in self?.showMenu(e) }
     ballView.onDragEnded = { [weak self] in self?.snapBall(animated: true) }
+    ballView.onOptionClick = { [weak self] in self?.togglePromptMode() }
+    ballView.setPromptMode(model.settings.promptMode)
     ballView.onHover = { [weak self] on in
       guard let self, on, !self.bubblePanel.isVisible else { return }
       self.ballView.toolTip = self.hoverSummary()
@@ -396,10 +400,10 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
 
   private func hoverSummary() -> String {
     let active = model.jobs.filter { $0.status.isActive }.count
-    var s = "\(model.settings.agent.displayName) · \(model.currentProfile.name) · \(model.settings.access.displayName) · \(model.settings.voice.displayName)"
+    var s = (model.settings.promptMode ? "✎ Prompt creator · " : "") + "\(model.settings.agent.displayName) · \(model.currentProfile.name) · \(model.settings.access.displayName) · \(model.settings.voice.displayName)"
     if active > 0 { s += "\n\(active) running" }
     if let w = model.voiceWarning { s += "\n⚠︎ \(w)" }
-    s += "\nClick: talk · Double-click: type · Right-click: menu"
+    s += "\nClick: talk · Double-click: type · ⌥-click: prompt creator · Right-click: menu"
     return s
   }
 
@@ -650,6 +654,14 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
       } else { model.showToast("No profile named \(name)") }
     case .doctor:
       runDoctor()
+    case let .prompt(task):
+      if let task {
+        switch service.submit(task, followUp: nil, promptCreator: true) {
+        case let .queued(id): showBubble(id, force: false)
+        case let .unavailable(msg): model.showToast(msg)
+        default: break
+        }
+      } else { togglePromptMode() }
     case .help:
       model.showToast("/new  /agent kiro|codex  /read  /full  /profile <name>  /doctor  · other /commands go to the agent")
     }
@@ -701,6 +713,7 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     let view = BubbleView(model: model, state: bubbleState, service: service,
                           onFollowUp: { [weak self] conv in self?.openComposer(followUp: conv) },
                           onVoiceFollowUp: { [weak self] conv in self?.startVoiceFollowUp(conv) },
+                          onFinishPrompt: { [weak self] conv in self?.finishPrompt(conv) },
                           onClose: { [weak self] in self?.hideBubble() })
     bubblePanel.contentView = NSHostingView(rootView: view)
   }
@@ -885,6 +898,19 @@ final class AppController: NSObject, NSApplicationDelegate, UNUserNotificationCe
     model.conversations.removeAll { !active.contains($0.id) }
     hideBubble()
     service.runCleanup(force: true)
+  }
+
+  /// Quick switch between asking the agent and creating a prompt.
+  func togglePromptMode() {
+    model.settings.promptMode.toggle()
+    ballView.setPromptMode(model.settings.promptMode)
+    model.showToast(model.settings.promptMode ? "Prompt creator on: tell me the task, I'll ask questions and write the prompt" : "Prompt creator off: back to asking your agent", seconds: 3.5)
+    log("prompt mode \(model.settings.promptMode ? "on" : "off")")
+  }
+
+  /// Ends the interview: the agent writes the prompt now.
+  func finishPrompt(_ conversation: UUID) {
+    submit("That's all. Write the final prompt now.", followUp: conversation)
   }
 
   func cleanUpNow() {

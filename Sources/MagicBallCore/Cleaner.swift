@@ -45,6 +45,7 @@ public enum ConversationClassifier {
   public struct Verdict: Equatable, Sendable {
     public var lifespan: Lifespan
     public var reason: String
+    public init(lifespan: Lifespan, reason: String) { self.lifespan = lifespan; self.reason = reason }
   }
 
   static let workVerbs: Set<String> = [

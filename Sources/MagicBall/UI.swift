@@ -101,6 +101,7 @@ struct BubbleView: View {
   var service: AgentService
   var onFollowUp: (UUID) -> Void
   var onVoiceFollowUp: (UUID) -> Void
+  var onFinishPrompt: (UUID) -> Void
   var onClose: () -> Void
 
   var body: some View {
@@ -127,7 +128,8 @@ struct BubbleView: View {
           .shadow(color: Theme.statusColor(job.status), radius: 4)
         Text(Theme.statusText(job.status)).font(.system(size: 12, weight: .semibold))
         if let conv {
-          Text("· \(conv.agent.displayName) · \(conv.access.displayName)").font(.system(size: 12)).foregroundStyle(.secondary)
+          Text(conv.isPromptCreator ? "· ✎ Prompt creator · \(conv.agent.displayName)" : "· \(conv.agent.displayName) · \(conv.access.displayName)")
+            .font(.system(size: 12)).foregroundStyle(.secondary)
         }
         Spacer()
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -146,7 +148,9 @@ struct BubbleView: View {
           .font(.system(size: 12)).foregroundStyle(.secondary)
       }
 
-      if !job.answer.isEmpty {
+      if conv?.isPromptCreator == true, !job.answer.isEmpty, job.status == .done {
+        promptCreatorBody(job)
+      } else if !job.answer.isEmpty {
         ScrollView {
           Text(markdown(job.answer))
             .font(.system(size: 13.5)).lineSpacing(2)
@@ -195,6 +199,60 @@ struct BubbleView: View {
       }
     }
     .padding(16)
+  }
+
+  /// Questions with a readiness bar, or the finished prompt with Copy.
+  @ViewBuilder private func promptCreatorBody(_ job: Job) -> some View {
+    switch PromptCraft.parse(job.answer) {
+    case let .questions(qs, readiness):
+      VStack(alignment: .leading, spacing: 8) {
+        if let r = readiness {
+          HStack(spacing: 8) {
+            Text("Ready \(r)%").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            GeometryReader { g in
+              ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.1))
+                Capsule().fill(Theme.accent).frame(width: g.size.width * CGFloat(min(max(r, 0), 100)) / 100)
+              }
+            }.frame(height: 5)
+          }
+        }
+        ForEach(Array(qs.enumerated()), id: \.offset) { i, q in
+          HStack(alignment: .top, spacing: 8) {
+            Text("\(i + 1)").font(.system(size: 11, weight: .bold)).frame(width: 18, height: 18)
+              .background(Circle().fill(Theme.accent.opacity(0.25)))
+            Text(q).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          }
+        }
+        HStack(spacing: 8) {
+          Button { onFollowUp(job.conversationId) } label: { Label("Answer", systemImage: "keyboard") }.buttonStyle(PillButton(tint: Theme.accent, filled: true))
+          Button { onVoiceFollowUp(job.conversationId) } label: { Label("Say it", systemImage: "mic.fill") }.buttonStyle(PillButton())
+          Spacer()
+          Button { onFinishPrompt(job.conversationId) } label: { Label("Write it now", systemImage: "wand.and.stars") }.buttonStyle(PillButton())
+        }
+      }
+    case let .final(prompt):
+      VStack(alignment: .leading, spacing: 8) {
+        Label("Prompt ready", systemImage: "checkmark.seal.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
+        ScrollView {
+          Text(prompt).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+        }
+        .frame(maxHeight: 280).fixedSize(horizontal: false, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.35)))
+        HStack {
+          Button {
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(prompt, forType: .string)
+            model.showToast("Prompt copied")
+          } label: { Label("Copy prompt", systemImage: "doc.on.doc.fill") }.buttonStyle(PillButton(tint: Theme.accent, filled: true))
+          Button { onFollowUp(job.conversationId) } label: { Label("Change something", systemImage: "pencil") }.buttonStyle(PillButton())
+          Spacer()
+          Text("\(prompt.count) chars").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+      }
+    case let .other(text):
+      Text(markdown(text)).font(.system(size: 13.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    }
   }
 
   private func approvalCard(_ a: ApprovalRequest) -> some View {
@@ -278,8 +336,12 @@ struct ComposerView: View {
           Chip(icon: "arrowshape.turn.up.left", text: "Continue: \(conv.title)", tint: .primary)
           Button { state.followUp = nil } label: { Image(systemName: "xmark.circle.fill") }
             .buttonStyle(.plain).foregroundStyle(.secondary).help("Start a new conversation instead")
+        } else if model.settings.promptMode {
+          Button { model.settings.promptMode = false } label: { Chip(icon: "pencil.and.outline", text: "Prompt creator", tint: Theme.accent) }
+            .buttonStyle(.plain).help("Writes a prompt for an AI agent. Click to switch back to asking your agent.")
         } else {
-          Chip(icon: "plus.bubble", text: "New conversation", tint: .primary)
+          Button { model.settings.promptMode = true } label: { Chip(icon: "plus.bubble", text: "New conversation", tint: .primary) }
+            .buttonStyle(.plain).help("Click (or ⌥-click the ball) to switch to the prompt creator")
         }
         Spacer()
         Button { onVoice(state.followUp) } label: { Image(systemName: "mic.fill").font(.system(size: 12, weight: .semibold)) }
@@ -291,7 +353,9 @@ struct ComposerView: View {
         Chip(icon: access == .readOnly ? "eye" : "bolt.fill", text: access.displayName, tint: access == .readOnly ? .secondary : .orange)
       }
 
-      TextField("Ask anything…", text: $state.text, axis: .vertical)
+      TextField(state.followUp.flatMap { model.conversation($0) }?.isPromptCreator == true ? "Your answers…"
+                : (state.followUp == nil && model.settings.promptMode ? "Describe the task you want a prompt for…" : "Ask anything…"),
+                text: $state.text, axis: .vertical)
         .textFieldStyle(.plain)
         .font(.system(size: 20, weight: .regular))
         .lineLimit(1...8)
@@ -384,7 +448,8 @@ struct ListeningPill: View {
   private var label: String {
     if model.voiceState == .transcribing { return "Transcribing…" }
     if !model.partialTranscript.isEmpty { return String(model.partialTranscript.suffix(48)) }
-    let follow = model.voiceFollowUp.flatMap { model.conversation($0)?.title }.map { "Follow-up · " } ?? ""
+    let follow = model.voiceFollowUp.flatMap { model.conversation($0) }.map { $0.isPromptCreator ? "Answer · " : "Follow-up · " }
+      ?? (model.settings.promptMode ? "Prompt task · " : "")
     return (model.captureEngine == .wispr ? "\(follow)Listening with Wispr" : "\(follow)Listening") + " · click to send"
   }
 }

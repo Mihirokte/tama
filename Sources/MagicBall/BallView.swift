@@ -151,6 +151,7 @@ final class BallView: NSView {
   var onMenu: (NSEvent) -> Void = { _ in }
   var onDragEnded: () -> Void = {}
   var onHover: (Bool) -> Void = { _ in }
+  var onOptionClick: () -> Void = {}
 
   private let diameter: CGFloat
   private let ground = CALayer()
@@ -164,6 +165,7 @@ final class BallView: NSView {
   private let specular = CAGradientLayer()
   private let rim = CAShapeLayer()
   private let badge = CATextLayer()
+  private let promptBadge = CATextLayer()
   private var orbBase: CAGradientLayer?
   private var orbSwirls: [CAGradientLayer] = []
 
@@ -262,6 +264,28 @@ final class BallView: NSView {
     badge.contentsScale = 3
     badge.isHidden = true
     root.addSublayer(badge)
+
+    // Prompt-creator badge, bottom-left: a small pen.
+    promptBadge.frame = CGRect(x: f.minX - b * 0.25, y: f.minY - b * 0.2, width: b, height: b)
+    promptBadge.cornerRadius = b / 2
+    promptBadge.backgroundColor = NSColor(hex: 0xF6F4F4).cgColor
+    promptBadge.borderColor = NSColor(hex: 0xE11D48).cgColor
+    promptBadge.borderWidth = 1.5
+    promptBadge.string = "✎"
+    promptBadge.fontSize = b * 0.66
+    promptBadge.alignmentMode = .center
+    promptBadge.foregroundColor = NSColor(hex: 0xE11D48).cgColor
+    promptBadge.contentsScale = 3
+    promptBadge.isHidden = true
+    root.addSublayer(promptBadge)
+  }
+
+  func setPromptMode(_ on: Bool) {
+    guard promptBadge.isHidden == on else { return }
+    promptBadge.isHidden = !on
+    let a = CABasicAnimation(keyPath: "transform.scale")
+    a.fromValue = on ? 0.3 : 1.2; a.toValue = 1; a.duration = 0.25
+    promptBadge.add(a, forKey: "pop")
   }
 
   func setWarning(_ on: Bool) {
@@ -665,6 +689,7 @@ final class BallView: NSView {
     defer { mouseDownAt = nil }
     guard mouseDownAt != nil else { return }
     if dragged { onDragEnded(); return }
+    if event.modifierFlags.contains(.option) { onOptionClick(); return }
     if event.clickCount >= 2 { onDoubleClick() } else { onClick() }
   }
 

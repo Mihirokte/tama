@@ -68,6 +68,27 @@ Every style shows status the same way: the glow and rim change colour while list
 
 Popups (the answer bubble, text box and labels) close when you click anywhere else. A pinned bubble stays open.
 
+## Prompt creator
+
+Turn tama into a prompt writer for AI agents: **⌥-click the ball** (a small ✎ badge appears), or Right-click → **Prompt creator**, or type `/prompt`. `/prompt <task>` starts one without switching modes.
+
+1. Say or type the task, for example "add a dark mode toggle to my portfolio site".
+2. tama reads your agent memory files and asks up to 3 short questions per round, often as A/B options, with a **Ready %** bar. Answer by typing (**Answer**) or speaking (**Say it**), e.g. "1 B, 2 A".
+3. When it's at least 85% ready, after 3 rounds, or when you say "done" or click **Write it now**, it writes the final prompt. The prompt is copied to your clipboard automatically. **Copy prompt** copies it again; **Change something** refines it.
+
+The prompt creator never does the task itself. It runs read-only and only reads files.
+
+Memory it reads (Right-click → Prompt creator → Use my agent memory files):
+- Kiro: `~/.kiro/steering`, `~/.kiro/memory`, `~/.kiro/crew/workspace/memory` and `/knowledge`
+- Claude Code: `~/.claude/CLAUDE.md`, `~/.claude/rules`, `~/.claude/projects/*/memory`
+- Codex: `~/.codex/AGENTS.md`, `~/.codex/memories`
+- Gemini: `~/.gemini/GEMINI.md`
+- Cursor: `~/.cursor/rules`
+
+Add other folders or files, one per line, with **Add memory folders…**. tama puts the most relevant passages in its first message and lists the other files so the agent can read them if needed.
+
+Finished prompt sessions count as quick conversations: auto-clean archives them a day later. Unfinished ones are kept.
+
 ## Following up by voice
 
 - In an answer bubble, click the **mic** next to Follow up and speak.
